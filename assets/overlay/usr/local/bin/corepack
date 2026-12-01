@@ -1,0 +1,3 @@
+#!/bin/sh
+# Corepack launcher for /usr/local installation.
+exec node /usr/local/lib/node_modules/corepack/dist/corepack.js "$@"

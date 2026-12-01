@@ -1,0 +1,3 @@
+#!/bin/sh
+# Dispatch pnpm through Corepack.
+exec /usr/local/bin/corepack pnpm "$@"

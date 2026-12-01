@@ -1,0 +1,3 @@
+#!/bin/sh
+# Dispatch pnpx through Corepack.
+exec /usr/local/bin/corepack pnpx "$@"
