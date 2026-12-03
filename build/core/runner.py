@@ -57,7 +57,12 @@ def run_build(opts: Options, steps: list[Step], selected: list[Step] | None, res
             progress.begin(step.name, order)
             if step.needs_chroot:
                 prepare_chroot()
+
             step.func(opts)
+
+            if step.needs_chroot:
+                unmount_all()
+
             progress.mark_done(step.name, order)
             log(f"[ouatos] [{index}/{total}] done in {time.monotonic() - begin:.0f}s")
     finally:
