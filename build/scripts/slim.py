@@ -1,8 +1,10 @@
-"""Script `slim`: shrink the rootfs (old kernels, caches, docs, bytecode, extra boot files)."""
+"""Script `slim`: shrink the rootfs (old kernels, caches, docs, bytecode, extra boot files, debug symbols)."""
 from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 from core.config import APT_OPTIONS, ROOTFS
@@ -173,9 +175,86 @@ def step_prune_boot(opts: Options) -> None:
                 path.symlink_to(prefix + target)
 
 
+
+def step_strip_binaries(opts: Options) -> None:
+    """Strip debug symbols from all ELF executables and shared libraries in rootfs."""
+    if mounts_under(ROOTFS):
+        raise BuildError("rootfs still has mounts")
+    if not shutil.which("strip"):
+        raise BuildError("host tool 'strip' (binutils) is missing")
+
+    stripped_exec = 0
+    stripped_lib = 0
+    seen_inodes: set[tuple[int, int]] = set()
+
+    for dirpath, dirnames, filenames in os.walk(
+        ROOTFS, topdown=True, followlinks=False
+    ):
+        rel_dir = Path(dirpath).relative_to(ROOTFS)
+        if rel_dir in (Path("boot"), Path("usr/lib/modules"), Path("usr/lib/grub")):
+            dirnames.clear()
+            continue
+
+        for name in filenames:
+            path = Path(dirpath) / name
+
+            try:
+                # Skip symbolic links entirely.
+                if path.is_symlink():
+                    continue
+
+                if not path.is_file():
+                    continue
+
+                st = path.stat()
+                inode_key = (st.st_dev, st.st_ino)
+
+                if inode_key in seen_inodes:
+                    continue
+
+                with open(path, "rb") as handle:
+                    if handle.read(4) != b"\x7fELF":
+                        continue
+
+            except OSError as exc:
+                raise BuildError(
+                    f"failed to inspect {path.relative_to(ROOTFS)}: {exc}"
+                ) from exc
+
+            seen_inodes.add(inode_key)
+
+            is_lib_or_obj = ".so" in name or name.endswith(".o")
+            flag = "--strip-unneeded" if is_lib_or_obj else "--strip-all"
+
+            res = subprocess.run(
+                ["strip", flag, str(path)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+
+            if res.returncode != 0:
+                detail = res.stderr.strip() or f"exit code {res.returncode}"
+                log(
+                    f"warning: skipping {path.relative_to(ROOTFS)}: {detail}"
+                )
+                continue
+
+            if is_lib_or_obj:
+                stripped_lib += 1
+            else:
+                stripped_exec += 1
+
+    log(
+        f"stripped debug info from {stripped_exec} executables "
+        f"and {stripped_lib} libraries/objects"
+    )
+
+
 SCRIPT = Script(
     name="slim",
-    summary="old kernels, caches, numpy tests, bytecode, docs, boot files",
+    summary="old kernels, caches, numpy tests, bytecode, docs, boot files, debug symbols",
     steps=[
         Step("purge-old-kernels", "purge old kernel packages, keep the newest", step_purge_old_kernels,
              needs_chroot=True),
@@ -185,5 +264,6 @@ SCRIPT = Script(
         Step("purge-bytecode", "remove python bytecode", step_purge_bytecode),
         Step("purge-docs", "empty usr/share/doc, info and man", step_purge_docs),
         Step("prune-boot", "keep only the newest kernel and initrd in boot", step_prune_boot),
+        Step("strip-binaries", "strip debug symbols from all ELF executables and libraries", step_strip_binaries),
     ],
 )

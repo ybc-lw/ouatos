@@ -52,7 +52,7 @@ def preflight(steps: list[Step]) -> None:
     for step in steps:
         if step.check is not None:
             step.check()
-    missing = [tool for tool in ("chroot", "mount", "umount") if not shutil.which(tool)]
+    missing = [tool for tool in ("chroot", "mount", "umount", "strip") if not shutil.which(tool)]
     if missing:
         raise BuildError("missing host tools: " + ", ".join(missing))
     if any(step.name == "debootstrap" for step in steps):

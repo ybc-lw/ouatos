@@ -15,11 +15,12 @@ from core.process import chroot_run
 PIP_STAGE_DIR = "ouatos-pip"  # scratch directory below rootfs/tmp for the pip list
 
 
-def step_install_torch(opts: Options) -> None:
-    wheels = sorted(RESOURCES.glob("torch*.whl"))
+def step_install_wheels(opts: Options) -> None:
+    wheels = sorted(RESOURCES.glob("*.whl"))
 
     if not wheels:
-        raise BuildError(f"no torch*.whl found in {RESOURCES}")
+        log(f"no *.whl found in {RESOURCES}; nothing to install")
+        return
 
     stage = ROOTFS / "tmp" / "ouatos-wheels"
     remove_path(stage)
@@ -35,10 +36,7 @@ def step_install_torch(opts: Options) -> None:
             "--no-cache-dir",
             "--no-compile",
             "--progress-bar", "off",
-            *[
-                f"/tmp/ouatos-wheels/{wheel.name}"
-                for wheel in wheels
-            ],
+            *[f"/tmp/ouatos-wheels/{wheel.name}" for wheel in wheels],
         ])
     finally:
         remove_path(stage)
@@ -79,8 +77,8 @@ def step_install_ml_packages(opts: Options) -> None:
         remove_path(stage)
 
 
-def check_torch_wheels() -> None:
-    if not list(RESOURCES.glob("torch*.whl")):
+def check_wheels() -> None:
+    if not list(RESOURCES.glob("*.whl")):
         raise BuildError(f"no torch*.whl found in {RESOURCES}")
 
 
@@ -90,14 +88,14 @@ def check_pip_packages() -> None:
 
 SCRIPT = Script(
     name="python",
-    summary="torch wheel, pip packages",
+    summary="wheel, pip packages",
     steps=[
         Step(
-            "install-torch",
-            "pip install torch*.whl inside the chroot",
-            step_install_torch,
+            "install-wheels",
+            "pip install *.whl files inside the chroot",
+            step_install_wheels,
             needs_chroot=True,
-            check=check_torch_wheels,
+            check=check_wheels,
         ),
         Step(
             "install-ml-packages",
