@@ -1,4 +1,5 @@
 @README.md
+@build/README.md
 @installer/README.md
 
 ## Instructions

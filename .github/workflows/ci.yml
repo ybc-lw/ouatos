@@ -43,7 +43,7 @@ jobs:
       - name: Install dependencies
         # python3-pil + fonts-dejavu-core: glyph atlas; e2fsprogs: mke2fs bundled into the installer;
         # initramfs-tools-core: lsinitramfs; qemu-system-x86 + ovmf: the installation test (UEFI firmware).
-        # scripts/build.py itself runs in a debian trixie container, see the next step.
+        # build/build.py itself runs in a debian trixie container, see the next step.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -57,8 +57,8 @@ jobs:
             echo "::warning title=no KVM::/dev/kvm is missing, QEMU will use software emulation (slow)"
           fi
 
-      - name: Build the rootfs (scripts/build.py)
-        # debootstrap needs a current debian keyring for trixie, so scripts/build.py runs inside a privileged
+      - name: Build the rootfs (build/build.py)
+        # debootstrap needs a current debian keyring for trixie, so build/build.py runs inside a privileged
         # debian trixie container (it needs mount, chroot and debootstrap).  It installs debootstrap itself
         # when it is missing; python3 and the keyring are installed here.
         run: |
@@ -66,7 +66,7 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
             apt-get install -y --no-install-recommends python3 debootstrap debian-archive-keyring ca-certificates
-            python3 scripts/build.py
+            python3 build/build.py
           '
           sudo du -sh rootfs
 
