@@ -40,6 +40,12 @@ sudo tar -cJf rootfs.tar.xz -C rootfs .
 sudo python3 installer/build_iso.py rootfs.tar.xz
 ```
 
+Alternatively:
+
+```bash
+make
+```
+
 Prebuilt installation images are also available for download from [GitHub Releases](https://github.com/ybc-lw/ouatos/releases).
 
 ## Installer
