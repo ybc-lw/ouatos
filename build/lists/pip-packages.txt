@@ -1,0 +1,7 @@
+transformers
+tokenizers
+safetensors
+gguf
+huggingface_hub
+accelerate
+bitsandbytes
