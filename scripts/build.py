@@ -145,8 +145,8 @@ print(f"torch {torch.__version__}: inference ok, output shape {tuple(y.shape)}")
 
 # pip packages installed right after the torch wheel:
 # Transformers, Tokenizers, Safetensors, GGUF, Hugging Face Hub.
-ML_PIP_PACKAGES = ["transformers", "tokenizers", "safetensors", "gguf", "huggingface_hub"]
-ML_IMPORT_CHECK = "import transformers, tokenizers, safetensors, gguf, huggingface_hub"
+ML_PIP_PACKAGES = ["transformers", "tokenizers", "safetensors", "gguf", "huggingface_hub", "accelerate", "bitsandbytes"]
+ML_IMPORT_CHECK = "import transformers, tokenizers, safetensors, gguf, huggingface_hub, accelerate, bitsandbytes"
 
 LLAMA_TEST_MODEL = "ouatlm-Q4_K_M.gguf"
 

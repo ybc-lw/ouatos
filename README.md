@@ -21,6 +21,8 @@ The current system image includes the following software and components:
 - **OpenSSL**
 - **Python 3 and pip**
   - PyTorch (CPU inference only)
+  - Accelerate
+  - bitsandbytes
   - GGUF
   - Hugging Face Hub
   - NumPy
