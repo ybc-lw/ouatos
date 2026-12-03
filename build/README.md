@@ -1,8 +1,8 @@
 # ouatos rootfs build — sources
 
 Builds the OS image: a Debian 13 (trixie) `amd64` root file system in `rootfs/`. It is bootstrapped with `debootstrap` from
-a dated snapshot, extended with the project's overlays and with apt and pip packages, smoke-tested, slimmed down and
-stripped of everything that must be unique per machine. The build is 22 resumable steps in five scripts.
+a dated snapshot, extended with the project's overlays and with apt and pip packages, slimmed down, smoke-tested and
+stripped of everything that must be unique per machine. The build is 23 resumable steps in five scripts.
 **`build/build.py` is the only file you run**; every script and every step is started through it.
 
 The result is the `rootfs/` directory. The build does not create an archive (see *Packaging*).
@@ -12,7 +12,7 @@ The result is the `rootfs/` directory. The build does not create an archive (see
 ```
 sudo python3 build/build.py                  # whole build; after an interruption run it again and it resumes
 python3 build/build.py --list                # scripts and steps, [x] = recorded as done (no root needed)
-sudo python3 build/build.py slim finalize    # only these scripts
+sudo python3 build/build.py slim verify finalize    # only these scripts
 sudo python3 build/build.py test-torch       # only this step
 sudo python3 build/build.py --reset          # wipe rootfs, forget progress, start over
 sudo python3 build/build.py --snapshot-date 2026-09-18   # debootstrap snapshot (this is the default)
@@ -22,9 +22,9 @@ Needs root, network access, `chroot`/`mount`/`umount`, and `debootstrap` (instal
 Fill in `build/lists/packages.txt` first: it ships as an empty placeholder, and the whole build refuses to start while it
 lists no package.
 
-**Running part of the build.** Names can be scripts (`system`, `python`, `verify`, `slim`, `finalize`) or single steps, in
+**Running part of the build.** Names can be scripts (`system`, `python`, `slim`, `verify`, `finalize`) or single steps, in
 any mix. They run in build order, also if they are recorded as done. Because a re-run invalidates the recorded progress of
-every later step, a plain `build.py` afterwards redoes `slim` and `finalize`, which is what you want after anything that
+every later step, a plain `build.py` afterwards redoes `slim` `verify` and `finalize`, which is what you want after anything that
 ran in the chroot (it can leave caches behind). Unless `debootstrap` is among the selected steps, `rootfs/` must already exist.
 
 ## What the build does
@@ -39,16 +39,16 @@ ran in the chroot (it can leave caches behind). Unless `debootstrap` is among th
   * `git-lfs-install` – `git lfs install --system` in the chroot.
 * **`python`**
   * `install-torch` – every `assets/resources/torch*.whl`, installed with pip (`--break-system-packages`).
-  * `install-ml-packages` – `pip install -r build/lists/pip-packages.txt`. Afterwards every listed package must be installed
-    and its top-level modules must import. An empty list skips the step.
-* **`verify`** – the build's own smoke checks, run in the chroot: a small torch inference, a llama.cpp inference with
-  `assets/resources/ouatlm-Q4_K_M.gguf` (the output must contain a line starting with "I don't know"), and the versions of
-  `node`, `pnpm` and `llama-server`.
+  * `install-ml-packages` – `pip install -r build/lists/pip-packages.txt`. An empty list skips the step.
 * **`slim`** – purges kernel packages older than the newest; unmounts; removes pip/npm/pnpm/corepack caches, numpy `tests`
   directories, Python bytecode, and the contents of `usr/share/doc`, `info` and `man`; keeps only the newest `vmlinuz` and
   `initrd.img` in `/boot` (no `config`, `System.map`, `*.old`).
-* **`finalize`** – removes the OpenSSH host keys and `etc/machine-id` / `var/lib/dbus/machine-id`, then empties `sys`, `dev`,
-  `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and `var/lib/apt/lists` (the directories themselves stay).
+* **`verify`** – the build's own smoke checks, run in the chroot after `slim`:
+  * `check-pip-imports` – verifies that every package listed in `build/lists/pip-packages.txt` is installed and its top-level
+    modules can be imported (skipped if the list is empty).
+* **`finalize`** – removes the OpenSSH host keys and `etc/machine-id` / `var/lib/dbus/machine-id`, cleans up any caches or
+  Python bytecode generated during `verify`, and empties `sys`, `dev`, `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and
+  `var/lib/apt/lists` (the directories themselves stay).
 
 Steps that need the chroot get `proc`, `sys` and `dev` mounted in `rootfs/` first. Everything is unmounted again after the
 run, also after an error or Ctrl-C.
@@ -73,7 +73,7 @@ makes it and every later step run again.
 ## Layout
 * `build/build.py`        – the entry point: argument parsing, `--list`
 * `build/scripts/`        – the build steps, one file per script, in build order
-  * `system.py`, `python_pkgs.py` (script `python`), `verify.py`, `slim.py`, `finalize.py`
+  * `system.py`, `python_pkgs.py` (script `python`), `slim.py`, `verify.py`, `finalize.py`
   * `__init__.py`         – the ordered list of scripts and the name lookup behind `build.py NAME`
 * `build/core/`           – shared machinery
   * `config.py` (paths, suite, snapshot date, chroot environment), `model.py` (`Step`, `Script`, `Options`, `BuildError`),

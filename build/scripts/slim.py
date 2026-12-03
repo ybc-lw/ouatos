@@ -121,8 +121,8 @@ def step_purge_docs(opts: Options) -> None:
         delete_children(ROOTFS / rel)
 
 
-def step_purge_numpy_tests(opts: Options) -> None:
-    numpy_dir = ROOTFS / "usr" / "local" / "lib" / "python3.13" / "dist-packages" / "numpy"
+def step_purge_pip_tests(opts: Options) -> None:
+    numpy_dir = ROOTFS / "usr" / "local" / "lib" / "python3.13" / "dist-packages"
     if not numpy_dir.is_dir():
         log("numpy directory not found; nothing to remove")
         return
@@ -181,7 +181,7 @@ SCRIPT = Script(
              needs_chroot=True),
         Step("unmount", "unmount everything below rootfs", step_unmount),
         Step("purge-caches", "remove python, pip, npm, pnpm and corepack caches", step_purge_caches),
-        Step("purge-numpy-tests", "remove tests directories under numpy", step_purge_numpy_tests),
+        Step("purge-numpy-tests", "remove tests directories", step_purge_pip_tests),
         Step("purge-bytecode", "remove python bytecode", step_purge_bytecode),
         Step("purge-docs", "empty usr/share/doc, info and man", step_purge_docs),
         Step("prune-boot", "keep only the newest kernel and initrd in boot", step_prune_boot),

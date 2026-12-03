@@ -5,7 +5,7 @@ from core.model import BuildError, Script, Step
 from scripts import finalize, python_pkgs, slim, system, verify
 
 # Order matters: this is the order of the build.
-SCRIPTS: list[Script] = [system.SCRIPT, python_pkgs.SCRIPT, verify.SCRIPT, slim.SCRIPT, finalize.SCRIPT]
+SCRIPTS: list[Script] = [system.SCRIPT, python_pkgs.SCRIPT, slim.SCRIPT, verify.SCRIPT, finalize.SCRIPT]
 STEPS: list[Step] = [step for script in SCRIPTS for step in script.steps]
 
 _names = [script.name for script in SCRIPTS] + [step.name for step in STEPS]
