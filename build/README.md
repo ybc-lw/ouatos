@@ -2,7 +2,7 @@
 
 Builds the OS image: a Debian 13 (trixie) `amd64` root file system in `rootfs/`. It is bootstrapped with `debootstrap` from
 a dated snapshot, extended with the project's overlays and with apt and pip packages, slimmed down, smoke-tested and
-stripped of everything that must be unique per machine. The build is 23 resumable steps in five scripts.
+stripped of everything that must be unique per machine. The build is 25 resumable steps in five scripts.
 **`build/build.py` is the only file you run**; every script and every step is started through it.
 
 The result is the `rootfs/` directory. The build does not create an archive (see *Packaging*).
@@ -20,7 +20,7 @@ sudo python3 build/build.py --snapshot-date 2026-09-18   # debootstrap snapshot 
 
 Needs root, network access, `chroot`/`mount`/`umount`, and `debootstrap` (installed with `apt-get` if it is missing).
 Fill in `build/lists/packages.txt` first: it ships as an empty placeholder, and the whole build refuses to start while it
-lists no package.
+lists no package. The pip packages are not a file: they are the `PIP_PACKAGES` list in `build/core/config.py` (see *Inputs*).
 
 **Running part of the build.** Names can be scripts (`system`, `python`, `slim`, `verify`, `finalize`) or single steps, in
 any mix. They run in build order, also if they are recorded as done. Because a re-run invalidates the recorded progress of
@@ -39,15 +39,20 @@ ran in the chroot (it can leave caches behind). Unless `debootstrap` is among th
   * `git-lfs-install` – `git lfs install --system` in the chroot.
 * **`python`**
   * `install-torch` – every `assets/resources/torch*.whl`, installed with pip (`--break-system-packages`).
-  * `install-ml-packages` – `pip install -r build/lists/pip-packages.txt`. An empty list skips the step.
+  * `install-ml-packages` – installs the packages in `PIP_PACKAGES` (`build/core/config.py`) from PyPI with pip. An empty
+    list skips the step.
 * **`slim`** – purges kernel packages older than the newest; unmounts; removes pip/npm/pnpm/corepack caches, numpy `tests`
   directories, Python bytecode, and the contents of `usr/share/doc`, `info` and `man`; keeps only the newest `vmlinuz` and
-  `initrd.img` in `/boot` (no `config`, `System.map`, `*.old`).
+  `initrd.img` in `/boot` (no `config`, `System.map`, `*.old`); strips debug symbols from ELF executables and libraries.
 * **`verify`** – the build's own smoke checks, run in the chroot after `slim`:
-  * `check-pip-imports` – verifies that every package listed in `build/lists/pip-packages.txt` is installed and its top-level
-    modules can be imported (skipped if the list is empty).
+  * `check-pip-imports` – verifies that every package in `PIP_IMPORT_PACKAGES` (`build/core/config.py`) is installed and its
+    top-level modules can be imported (skipped if the list is empty). The list is `PIP_PACKAGES` plus the wheel-installed
+    `torch` and `bitsandbytes`.
+  * `test-torch` – a small torch inference run, compared with a reference computation.
+  * `test-llama` – runs `llama-completion` on the test model `ouatlm-Q4_K_M.gguf` and checks the output.
+  * `check-versions` – `node`, `pnpm` and `llama-server` must print a version number.
 * **`finalize`** – removes the OpenSSH host keys and `etc/machine-id` / `var/lib/dbus/machine-id`, cleans up any caches or
-  Python bytecode generated during `verify`, and empties `sys`, `dev`, `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and
+  Python bytecode and `.cache` directories generated during `verify`, and empties `sys`, `dev`, `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and
   `var/lib/apt/lists` (the directories themselves stay).
 
 Steps that need the chroot get `proc`, `sys` and `dev` mounted in `rootfs/` first. Everything is unmounted again after the
@@ -58,8 +63,11 @@ Checked before anything is changed, so a missing input fails in seconds. A plain
 you name scripts or steps, only theirs are checked.
 * `build/lists/packages.txt` – apt packages, one per line, optionally followed by a version to pin (whitespace or TAB, the
   `dpkg-query -W` format). `#` starts a comment. **Placeholder: replace it with your list.**
-* `build/lists/pip-packages.txt` – pip packages in `requirements.txt` syntax (pins allowed, comments allowed; nested `-r`
-  files and local paths are not supported). Installed after the torch wheel, so a package that depends on torch finds it already installed.
+* `PIP_PACKAGES` in `build/core/config.py` – the pip packages installed from PyPI, as a Python list of strings. They are
+  installed after the wheels, so a package that depends on torch finds it already installed. Use bare distribution names:
+  the same names go to `check-pip-imports`, which looks them up by name, so a version pin there would fail the check.
+  `PIP_IMPORT_PACKAGES` in the same file is the list that check verifies; add a name there for a package that is installed
+  some other way (the wheels).
 * `assets/overlay/etc` (with `etc/systemd`) and `assets/overlay/usr` – merged into `rootfs`: directories are merged, files
   and symlinks overwrite, everything ends up owned by root, modes are copied.
 * `assets/resources/` – `torch*.whl` and the test model `ouatlm-Q4_K_M.gguf`.
@@ -76,10 +84,10 @@ makes it and every later step run again.
   * `system.py`, `python_pkgs.py` (script `python`), `slim.py`, `verify.py`, `finalize.py`
   * `__init__.py`         – the ordered list of scripts and the name lookup behind `build.py NAME`
 * `build/core/`           – shared machinery
-  * `config.py` (paths, suite, snapshot date, chroot environment), `model.py` (`Step`, `Script`, `Options`, `BuildError`),
-    `process.py` (`run`, `chroot_run`), `mounts.py`, `fsutil.py` (delete and merge helpers that never follow symlinks), `lists.py` (list parsers),
+  * `config.py` (paths, suite, snapshot date, chroot environment, `PIP_PACKAGES`, `PIP_IMPORT_PACKAGES`), `model.py` (`Step`, `Script`, `Options`, `BuildError`),
+    `process.py` (`run`, `chroot_run`), `mounts.py`, `fsutil.py` (delete and merge helpers that never follow symlinks), `lists.py` (apt list parser),
     `preflight.py`, `progress.py`, `runner.py` (the driver), `log.py`
-* `build/lists/`          – `packages.txt` (apt) and `pip-packages.txt` (pip): the two files you edit
+* `build/lists/`          – `packages.txt` (apt): the file you edit for system packages; pip packages are set in `core/config.py`
 * `assets/`               – `overlay/` (etc, usr) and `resources/` (wheel, test model), inputs of the build
 * `rootfs/`               – generated output
 
@@ -96,6 +104,6 @@ tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | xz -T0 > 
 
 ## Known limits
 Debian 13 `amd64` only (`core/config.py`). Needs network access during the build. The base system is pinned to the snapshot,
-but the apt packages come from the latest archive and the pip packages are as pinned as your list makes them, so two builds
+but the apt packages come from the latest archive and the pip packages are as pinned as `PIP_PACKAGES` makes them (unpinned by default), so two builds
 on different days can differ. `purge-numpy-tests` looks in `usr/local/lib/python3.13/dist-packages/numpy` and does nothing
 if that directory is absent. The build has no test suite of its own besides the `verify` script.

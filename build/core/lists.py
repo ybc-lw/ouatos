@@ -1,4 +1,4 @@
-"""Parsing of the two package lists in build/lists/."""
+"""Parsing of the apt package list in build/lists/packages.txt."""
 from __future__ import annotations
 
 import re
@@ -8,11 +8,6 @@ from core.model import BuildError
 
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]*(?::[a-z0-9\-]+)?")
 _VERSION_RE = re.compile(r"[0-9A-Za-z.+~:\-]+")
-
-# A requirement line starts with the distribution name, optionally followed by
-# [extras] and a version specifier, an environment marker or "@ url".
-_REQ_NAME_RE = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\]\s*)?(?:$|[<>=!~;@(])")
-_PIP_COMMENT_RE = re.compile(r"(?:^|\s)#.*$")
 
 
 def read_package_list(path: Path) -> list[tuple[str, str | None]]:
@@ -39,29 +34,3 @@ def read_package_list(path: Path) -> list[tuple[str, str | None]]:
     if not packages:
         raise BuildError(f"{path.name} lists no packages; fill in {path}")
     return packages
-
-
-def read_pip_list(path: Path) -> list[str]:
-    """Return the requirement lines of a pip requirements file.
-
-    Comments, blank lines and pip option lines (those starting with '-') are
-    dropped. A missing file is an error; an empty list is fine (nothing to install).
-    """
-    if not path.is_file():
-        raise BuildError(f"missing file: {path}")
-    specs: list[str] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = _PIP_COMMENT_RE.sub("", raw).strip()
-        if line and not line.startswith("-"):
-            specs.append(line)
-    return specs
-
-
-def requirement_names(specs: list[str]) -> list[str]:
-    """Distribution names of the requirement lines; URLs and paths without a name are skipped."""
-    names: list[str] = []
-    for spec in specs:
-        match = _REQ_NAME_RE.match(spec)
-        if match and match.group(1) not in names:
-            names.append(match.group(1))
-    return names
