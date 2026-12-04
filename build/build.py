@@ -9,7 +9,7 @@ build.py is the only file you run. Everything else in build/ is imported by it:
     │   ├── build.py            this program
     │   ├── core/               shared machinery: paths, logging, processes, mounts, progress, driver
     │   ├── scripts/            the build steps, grouped into five scripts
-    │   └── lists/              packages.txt (apt) and pip-packages.txt (pip): edit these
+    │   └── lists/              packages.txt (apt): edit this; pip packages are set in core/config.py
     ├── installer/
     ├── assets/
     │   ├── resources/          inputs: torch*.whl, test model

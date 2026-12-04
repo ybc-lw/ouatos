@@ -11,10 +11,26 @@ RESOURCES = ASSETS / "resources"      # torch*.whl, llama test model
 OVERLAY = ASSETS / "overlay"          # filesystem overlays: etc/, usr/
 ROOTFS = PROJECT_ROOT / "rootfs"      # generated output
 
-# The two package lists live inside build/ and are meant to be edited.
+# The apt package list lives inside build/ and is meant to be edited.
 LISTS_DIR = BUILD_DIR / "lists"
 APT_PACKAGES_FILE = LISTS_DIR / "packages.txt"
-PIP_PACKAGES_FILE = LISTS_DIR / "pip-packages.txt"
+
+# Packages installed via pip from PyPI.
+PIP_PACKAGES = [
+    "accelerate",
+    "gguf",
+    "huggingface_hub",
+    "safetensors",
+    "tokenizers",
+    "transformers",
+]
+
+# Packages verified in check-pip-imports (includes wheel-installed packages).
+PIP_IMPORT_PACKAGES = [
+    *PIP_PACKAGES,
+    "torch",
+    "bitsandbytes",
+]
 
 # Progress lives inside the __pycache__ folder in the project root.
 STATE_DIR = PROJECT_ROOT / "__pycache__"

@@ -1,7 +1,6 @@
-transformers
-tokenizers
-safetensors
+accelerate
 gguf
 huggingface_hub
-accelerate
-bitsandbytes
+safetensors
+tokenizers
+transformers

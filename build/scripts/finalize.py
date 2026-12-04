@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from core.config import ROOTFS
 from core.fsutil import delete_children, remove_path
 from core.log import log
-from core.model import Options, Script, Step
+from core.model import BuildError, Options, Script, Step
+from core.mounts import mounts_under
 
 # Directories whose contents are removed (the directories themselves stay).
 PURGE_DIRS = [
@@ -54,6 +56,21 @@ def step_purge_dirs(opts: Options) -> None:
         delete_children(ROOTFS / rel)
 
 
+def step_purge_dot_cache(opts: Options) -> None:
+    """Remove every .cache directory anywhere inside rootfs."""
+    if mounts_under(ROOTFS):
+        raise BuildError("rootfs still has mounts")
+    removed = 0
+    for dirpath, dirnames, _ in os.walk(ROOTFS, topdown=True, followlinks=False):
+        if ".cache" in dirnames:
+            target = Path(dirpath) / ".cache"
+            log(f"removing {target.relative_to(ROOTFS)}")
+            remove_path(target)
+            dirnames.remove(".cache")  # Prune the removed directory from further traversal.
+            removed += 1
+    log(f"removed {removed} .cache directories")
+
+
 SCRIPT = Script(
     name="finalize",
     summary="openssh host keys, machine-id, runtime directories",
@@ -62,5 +79,6 @@ SCRIPT = Script(
         Step("remove-machine-id", "remove etc/machine-id and var/lib/dbus/machine-id", step_remove_machine_id),
         Step("purge-dirs", "empty sys, dev, proc, tmp, var/tmp, var/cache, var/log, var/lib/apt/lists",
              step_purge_dirs),
+        Step("purge-dot-cache", "remove all .cache directories in rootfs", step_purge_dot_cache),
     ],
 )

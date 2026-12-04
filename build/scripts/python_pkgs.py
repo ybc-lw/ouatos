@@ -1,25 +1,21 @@
-
-"""Script `python`: install the torch wheel, then the pip packages from lists/pip-packages.txt."""
+"""Script `python`: install local wheels, then the configured pip packages."""
 from __future__ import annotations
 
 import shutil
 
-from core.config import PIP_PACKAGES_FILE, RESOURCES, ROOTFS
+from core.config import PIP_PACKAGES, RESOURCES, ROOTFS
 from core.fsutil import remove_path
-from core.lists import read_pip_list
 from core.log import log
 from core.model import BuildError, Options, Script, Step
 from core.process import chroot_run
 
 
-PIP_STAGE_DIR = "ouatos-pip"  # scratch directory below rootfs/tmp for the pip list
-
-
-def step_install_torch(opts: Options) -> None:
-    wheels = sorted(RESOURCES.glob("torch*.whl"))
+def step_install_wheels(opts: Options) -> None:
+    wheels = sorted(RESOURCES.glob("*.whl"))
 
     if not wheels:
-        raise BuildError(f"no torch*.whl found in {RESOURCES}")
+        log(f"no *.whl found in {RESOURCES}; nothing to install")
+        return
 
     stage = ROOTFS / "tmp" / "ouatos-wheels"
     remove_path(stage)
@@ -35,76 +31,50 @@ def step_install_torch(opts: Options) -> None:
             "--no-cache-dir",
             "--no-compile",
             "--progress-bar", "off",
-            *[
-                f"/tmp/ouatos-wheels/{wheel.name}"
-                for wheel in wheels
-            ],
+            *[f"/tmp/ouatos-wheels/{wheel.name}" for wheel in wheels],
         ])
     finally:
         remove_path(stage)
 
 
 def step_install_ml_packages(opts: Options) -> None:
-    requirements = read_pip_list(PIP_PACKAGES_FILE)
-
-    if not requirements:
-        log(f"{PIP_PACKAGES_FILE.name} lists no packages; nothing to install")
+    if not PIP_PACKAGES:
+        log("PIP_PACKAGES is empty; nothing to install")
         return
 
-    log(
-        f"{len(requirements)} requirement(s) "
-        f"from {PIP_PACKAGES_FILE.name}"
-    )
+    log(f"{len(PIP_PACKAGES)} pip package(s) to install")
 
-    stage = ROOTFS / "tmp" / PIP_STAGE_DIR
-    remove_path(stage)
-    stage.mkdir(parents=True)
-
-    shutil.copyfile(
-        PIP_PACKAGES_FILE,
-        stage / PIP_PACKAGES_FILE.name,
-    )
-
-    try:
-        chroot_run([
-            "python3", "-m", "pip", "install",
-            "--break-system-packages",
-            "--no-cache-dir",
-            "--no-compile",
-            "--progress-bar", "off",
-            "-r",
-            f"/tmp/{PIP_STAGE_DIR}/{PIP_PACKAGES_FILE.name}",
-        ])
-    finally:
-        remove_path(stage)
+    chroot_run([
+        "python3", "-m", "pip", "install",
+        "--break-system-packages",
+        "--no-cache-dir",
+        "--no-compile",
+        "--progress-bar", "off",
+        *PIP_PACKAGES,
+    ])
 
 
-def check_torch_wheels() -> None:
-    if not list(RESOURCES.glob("torch*.whl")):
-        raise BuildError(f"no torch*.whl found in {RESOURCES}")
-
-
-def check_pip_packages() -> None:
-    read_pip_list(PIP_PACKAGES_FILE)
+def check_wheels() -> None:
+    if not list(RESOURCES.glob("*.whl")):
+        raise BuildError(f"no *.whl found in {RESOURCES}")
 
 
 SCRIPT = Script(
     name="python",
-    summary="torch wheel, pip packages",
+    summary="wheel, pip packages",
     steps=[
         Step(
-            "install-torch",
-            "pip install torch*.whl inside the chroot",
-            step_install_torch,
+            "install-wheels",
+            "pip install *.whl files inside the chroot",
+            step_install_wheels,
             needs_chroot=True,
-            check=check_torch_wheels,
+            check=check_wheels,
         ),
         Step(
             "install-ml-packages",
-            "pip install the packages listed in lists/pip-packages.txt",
+            "pip install the configured python packages",
             step_install_ml_packages,
             needs_chroot=True,
-            check=check_pip_packages,
         ),
     ],
 )

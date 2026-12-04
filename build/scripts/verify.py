@@ -7,12 +7,11 @@ import shutil
 
 from core.config import (
     LLAMA_TEST_MODEL,
-    PIP_PACKAGES_FILE,
+    PIP_IMPORT_PACKAGES,
     RESOURCES,
     ROOTFS,
 )
 from core.fsutil import remove_path
-from core.lists import read_pip_list, requirement_names
 from core.log import log
 from core.model import BuildError, Options, Script, Step
 from core.preflight import require_file
@@ -126,22 +125,16 @@ VERSION_CHECKS = [
 
 
 def step_check_pip_imports(opts: Options) -> None:
-    requirements = read_pip_list(PIP_PACKAGES_FILE)
-
-    if not requirements:
-        log(f"{PIP_PACKAGES_FILE.name} lists no packages; nothing to verify")
+    if not PIP_IMPORT_PACKAGES:
+        log("PIP_IMPORT_PACKAGES is empty; nothing to verify")
         return
 
     chroot_run([
         "python3",
         "-c",
         PIP_IMPORT_CHECK,
-        *requirement_names(requirements),
+        *PIP_IMPORT_PACKAGES,
     ])
-
-
-def check_pip_packages() -> None:
-    read_pip_list(PIP_PACKAGES_FILE)
 
 
 def step_test_torch(opts: Options) -> None:
@@ -215,7 +208,6 @@ SCRIPT = Script(
             "verify pip packages can be imported",
             step_check_pip_imports,
             needs_chroot=True,
-            check=check_pip_packages,
         ),
         Step(
             "test-torch",
