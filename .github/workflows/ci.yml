@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - '**'
-  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -65,7 +64,7 @@ jobs:
           docker run --rm --privileged -v "$PWD":/work -w /work debian:trixie bash -euxo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
-            apt-get install -y --no-install-recommends python3 debootstrap debian-archive-keyring ca-certificates
+            apt-get install -y --no-install-recommends python3 debootstrap debian-archive-keyring ca-certificates binutils
             python3 build/build.py
           '
           sudo du -sh rootfs
