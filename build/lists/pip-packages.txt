@@ -1,6 +1,0 @@
-accelerate
-gguf
-huggingface_hub
-safetensors
-tokenizers
-transformers

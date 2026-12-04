@@ -1,7 +1,7 @@
 """A tiny dependency-free GUI toolkit that draws straight to the Linux framebuffer.
 
 * Screen      - back buffer + /dev/fb0 (or a virtual screen for tests), any 16/24/32 bpp layout
-* FontSet     - pre-rendered anti-aliased glyph atlas (see build/gen_font.py)
+* FontSet     - pre-rendered anti-aliased glyph atlas (see builder/gen_font.py)
 * EvdevInput  - keyboard (US layout), mouse, USB tablets and touchpads via /dev/input/event*
 * UI          - immediate-mode widgets: button, text field, checkbox, option row, progress bar
 """

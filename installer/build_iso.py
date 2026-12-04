@@ -7,7 +7,7 @@ OUTPUT.iso defaults to ouatos-<VERSION_ID>-installer-amd64.iso in the current di
 the image's /etc/os-release.
 
 Needs root (chroot/mount), Python 3 with Pillow (font atlas), mke2fs (bundled into the installer), lsinitramfs (initramfs-tools-core), and
-no external ISO authoring tools: ISO 9660, El Torito (UEFI), FAT and cpio are written by the code in build/.
+no external ISO authoring tools: ISO 9660, El Torito (UEFI), FAT and cpio are written by the code in builder/.
 """
 import json
 import os

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# build/ is the directory that holds build.py; the project root is its parent.
+# builder/ is the directory that holds build.py; the project root is its parent.
 BUILD_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BUILD_DIR.parent
 ASSETS = PROJECT_ROOT / "assets"
@@ -11,7 +11,7 @@ RESOURCES = ASSETS / "resources"      # torch*.whl, llama test model
 OVERLAY = ASSETS / "overlay"          # filesystem overlays: etc/, usr/
 ROOTFS = PROJECT_ROOT / "rootfs"      # generated output
 
-# The apt package list lives inside build/ and is meant to be edited.
+# The apt package list lives inside builder/ and is meant to be edited.
 LISTS_DIR = BUILD_DIR / "lists"
 APT_PACKAGES_FILE = LISTS_DIR / "packages.txt"
 

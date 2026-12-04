@@ -57,9 +57,9 @@ or, for existing files, from the image.
 
 ## Layout
 * `build_iso.py`       – orchestrator (see *Building*)
-* `build/isowriter.py` – ISO 9660 + Rock Ridge + El Torito (UEFI) + hybrid MBR writer (no xorriso needed)
-* `build/mklive.py`    – builds the live initramfs from the OS image's own python/util-linux/kmod/udev + kernel modules
-* `build/gen_font.py`  – pre-renders the glyph atlas used by the framebuffer GUI
+* `builder/isowriter.py` – ISO 9660 + Rock Ridge + El Torito (UEFI) + hybrid MBR writer (no xorriso needed)
+* `builder/mklive.py`    – builds the live initramfs from the OS image's own python/util-linux/kmod/udev + kernel modules
+* `builder/gen_font.py`  – pre-renders the glyph atlas used by the framebuffer GUI
 * `installer/`         – `engine.py` (disks, GPT, mkfs, extraction, accounts, GRUB), `fatfs.py` (FAT writer),
                          `fbgui.py` (framebuffer toolkit + evdev input), `installer.py` (wizard + text fallback),
                          `policy.py` (safe paths into the target, machine-id)

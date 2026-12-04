@@ -19,7 +19,7 @@ import gptcheck
 import media as installer_media
 from rootfs_info import make_rootfs_info
 
-LIVE = os.environ.get('OUATOS_TEST_LIVE', '/tmp/ouatos-build/live')
+LIVE = os.environ.get('OUATOS_TEST_LIVE', '/tmp/ouatos-builder/live')
 TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.xz')
 ISO = os.environ.get('OUATOS_TEST_ISO')
 results = []

@@ -1,31 +1,5 @@
 #!/usr/bin/env python3
-"""Build the ouatos root filesystem.
-
-build.py is the only file you run. Everything else in build/ is imported by it:
-
-    ouatos/                     project root
-    ├── README.md
-    ├── build/
-    │   ├── build.py            this program
-    │   ├── core/               shared machinery: paths, logging, processes, mounts, progress, driver
-    │   ├── scripts/            the build steps, grouped into five scripts
-    │   └── lists/              packages.txt (apt): edit this; pip packages are set in core/config.py
-    ├── installer/
-    ├── assets/
-    │   ├── resources/          inputs: torch*.whl, test model
-    │   └── overlay/            filesystem overlays: etc/, usr/
-    └── rootfs/                 generated output
-
-Progress is written to __pycache__/build-progress.json (in the project root)
-after every completed step. If the build is interrupted or killed, run the
-same command again and it resumes from the first unfinished step.
-
-Usage (must run as root, from anywhere):
-    sudo python3 build/build.py                    whole build, resumes where it stopped
-    python3 build/build.py --list                  scripts and steps, with what is already done
-    sudo python3 build/build.py slim finalize      run only these scripts
-    sudo python3 build/build.py test-torch         run only this step
-"""
+"""Build the ouatos root filesystem."""
 from __future__ import annotations
 
 import argparse
@@ -34,7 +8,7 @@ import signal
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # keep build/ free of __pycache__ folders
+sys.dont_write_bytecode = True  # keep builder/ free of __pycache__ folders
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import scripts  # noqa: E402

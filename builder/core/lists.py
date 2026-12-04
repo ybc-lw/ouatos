@@ -1,4 +1,4 @@
-"""Parsing of the apt package list in build/lists/packages.txt."""
+"""Parsing of the apt package list in builder/lists/packages.txt."""
 from __future__ import annotations
 
 import re

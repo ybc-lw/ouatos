@@ -10,9 +10,7 @@ ouatos is a lightweight Linux distribution, designed to minimize system resource
 
 The current system image includes the following software and components:
 
-- **Linux**
 - **APT (Debian Sources) and dpkg**
-- **systemd**
 - **Git**
 - **llama.cpp**
 - **Node.js and pnpm**
@@ -32,10 +30,10 @@ The current system image includes the following software and components:
 
 ## Build
 
-Use `build/build.py` to build the root filesystem (`rootfs`), then use `installer/build_iso.py` to create the installation ISO.
+Use `builder/build.py` to build the root filesystem (`rootfs`), then use `installer/build_iso.py` to create the installation ISO.
 
 ```bash
-sudo python3 build/build.py
+sudo python3 builder/build.py
 sudo tar -cJf rootfs.tar.xz -C rootfs .
 sudo python3 installer/build_iso.py rootfs.tar.xz
 ```
