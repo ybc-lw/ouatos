@@ -17,9 +17,9 @@ SNAPSHOT_MIRROR = "http://snapshot.debian.org/archive/debian/{stamp}/"
 
 # Packages from lists/packages.txt are installed from the latest archive, not the snapshot.
 LATEST_SOURCES = (
-    f"deb http://deb.debian.org/debian {SUITE} main\n"
-    f"deb http://deb.debian.org/debian {SUITE}-updates main\n"
-    f"deb http://deb.debian.org/debian-security {SUITE}-security main\n"
+    f"deb http://deb.debian.org/debian {SUITE} main non-free-firmware\n"
+    f"deb http://deb.debian.org/debian {SUITE}-updates main non-free-firmware\n"
+    f"deb http://deb.debian.org/debian-security {SUITE}-security main non-free-firmware\n"
 )
 LATEST_SOURCES_FILE = "/tmp/ouatos-latest.list"  # path as seen inside the chroot
 

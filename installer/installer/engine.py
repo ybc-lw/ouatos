@@ -853,10 +853,13 @@ class Installer:
         brand = brand_name(self.osr)
         self.progress(4, 0.05, 'Preparing the bootloader')
         self._write('etc/default/grub',
-                    '# Written by the %s installer.  Run `grub-mkconfig -o /boot/grub/grub.cfg` after changing it.\n'
-                    'GRUB_DEFAULT=0\nGRUB_TIMEOUT=5\nGRUB_DISTRIBUTOR="%s"\n'
-                    'GRUB_CMDLINE_LINUX_DEFAULT="quiet \\$ouatos_cpus_arg fsck.mode=skip fastboot"\n'
-                    % (BRAND, brand))
+            '# Written by the %s installer.  Run `grub-mkconfig -o /boot/grub/grub.cfg` after changing it.\n'
+            'GRUB_DEFAULT=0\nGRUB_TIMEOUT=5\nGRUB_DISTRIBUTOR="%s"\n'
+            'GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=7 ignore_loglevel systemd.show_status=true nomodeset \\$ouatos_cpus_arg fsck.mode=skip fastboot '
+            'module_blacklist=nouveau,nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,'
+            'amdgpu,radeon,i915,xe,virtio_gpu,vmwgfx,qxl,'
+            'snd_hda_intel,snd_usb_audio,snd_hda_codec,snd_hda_core,snd_soc_core,snd_sof"\n'
+            % (BRAND, brand))
         self._write('tmp/ouatos-early.cfg', grub_early_config(root.fs_uuid))
         ch = self.ch
         plat = 'x86_64-efi'

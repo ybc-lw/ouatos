@@ -23,6 +23,7 @@ dracut-install
 efibootmgr
 file
 findutils
+firmware-iwlwifi
 gcc-14-base:amd64
 gettext-base
 grep
@@ -49,7 +50,6 @@ libaudit-common
 libaudit1:amd64
 libbinutils:amd64
 libblkid1:amd64
-libbluetooth3:amd64
 libbpf1:amd64
 libbrotli1:amd64
 libbsd0:amd64

@@ -15,4 +15,4 @@ todo*
 /rootfs/
 /rootfs.tar.xz
 /rootfs.txz
-
+*.iso
