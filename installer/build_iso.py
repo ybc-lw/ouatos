@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """Builds the ouatos installer ISO from a rootfs .tar.xz.
 
-usage: build_iso.py ROOTFS.tar.xz [OUTPUT.iso] [--work DIR]
+usage: build_iso.py ROOTFS.tar.xz [OUTPUT.iso] [--work DIR] [--no-firmware] [--firmware-dir DIR]
+                    [--firmware-suite SUITE] [--firmware-mirror URL] [--firmware-pkgs PKG,PKG,...]
 
 OUTPUT.iso defaults to ouatos-<VERSION_ID>-installer-amd64.iso in the current directory, where VERSION_ID is read from
 the image's /etc/os-release.
 
+Network adapter firmware: unless --no-firmware is given, the Debian firmware-* packages listed in build/firmware.py
+are fetched with `apt-get download` from the non-free-firmware component of the suite the image is based on (read from
+the image's apt sources, or --firmware-suite) and put on the ISO; the installer installs the ones whose adapters it finds.
+--firmware-dir DIR uses .deb files you downloaded yourself instead of the network.
+
 Needs root (chroot/mount), Python 3 with Pillow (font atlas), mke2fs (bundled into the installer), lsinitramfs (initramfs-tools-core), and
 no external ISO authoring tools: ISO 9660, El Torito (UEFI), FAT and cpio are written by the code in build/.
 """
+import argparse
 import json
 import os
 import re
@@ -21,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'installer'), os.path.join(HERE, 'build')]
 import engine
 import fatfs
+import firmware
 import gen_font
 import isowriter
 import mklive
@@ -118,21 +126,26 @@ def grub_cfg(sysname, label):
     return '\n'.join(cfg)
 
 
+def parse_args(argv):
+    ap = argparse.ArgumentParser(usage='build_iso.py ROOTFS.tar.xz [OUTPUT.iso] [options]', add_help=True,
+                                 description=__doc__.split('\n\n')[1] if __doc__ else None)
+    ap.add_argument('rootfs', metavar='ROOTFS.tar.xz')
+    ap.add_argument('output', metavar='OUTPUT.iso', nargs='?')
+    ap.add_argument('--work', default='/tmp/ouatos-build', metavar='DIR', help='scratch directory')
+    ap.add_argument('--no-firmware', action='store_true', help='do not put network adapter firmware on the ISO')
+    ap.add_argument('--firmware-dir', metavar='DIR', help='use the firmware .deb files in DIR instead of downloading')
+    ap.add_argument('--firmware-suite', metavar='SUITE', help='Debian suite to download from (default: from the image)')
+    ap.add_argument('--firmware-mirror', metavar='URL', default=firmware.DEFAULT_MIRROR)
+    ap.add_argument('--firmware-pkgs', metavar='PKG,PKG', default=','.join(firmware.DEFAULT_PACKAGES),
+                    help='firmware packages to consider (default: %(default)s)')
+    return ap.parse_intermixed_args(argv)             # options may sit between the two positional arguments, as before
+
+
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]
-    work = '/tmp/ouatos-build'
-    if '--work' in sys.argv:
-        i = sys.argv.index('--work')
-        if i + 1 >= len(sys.argv):
-            raise SystemExit('--work needs a directory')
-        work = sys.argv[i + 1]
-        args = [a for a in args if a != work]
-    if len(args) not in (1, 2):
-        raise SystemExit(__doc__)
-    tarball = args[0]
-    out_iso = args[1] if len(args) == 2 else None
+    args = parse_args(sys.argv[1:])
+    work, tarball, out_iso = args.work, args.rootfs, args.output
     t0 = time.time()
-    rootfs, live, iso_dir = [os.path.join(work, d) for d in ('rootfs', 'live', 'iso')]
+    rootfs, live, iso_dir, fw_dir = [os.path.join(work, d) for d in ('rootfs', 'live', 'iso', 'firmware-iso')]
     os.makedirs(work, exist_ok=True)
     unmount_under(work)
 
@@ -164,6 +177,18 @@ def main():
         out_iso = default_iso_name(read_version_id(rootfs))
         print('   output      : %s   (VERSION_ID from /etc/os-release)' % out_iso)
 
+    if args.no_firmware:
+        shutil.rmtree(fw_dir, ignore_errors=True)
+        print('\n   network firmware: skipped (--no-firmware)')
+    else:
+        step('Collecting network adapter firmware (Debian %s)' % firmware.COMPONENT)
+        shutil.rmtree(fw_dir, ignore_errors=True)
+        pkgs = [p for p in args.firmware_pkgs.split(',') if p.strip()]
+        bundle = firmware.build_bundle(rootfs, kver, os.path.join(fw_dir, 'firmware'), os.path.join(fw_dir, 'licenses'), work,
+                                       names=[p.strip() for p in pkgs], suite=args.firmware_suite,
+                                       mirror=args.firmware_mirror, deb_dir=args.firmware_dir)
+        print('   %d packages, %.1f MiB' % (len(bundle), sum(e['size'] for e in bundle) / 2**20))
+
     step('Rendering the installer font atlas')
     gen_font.main(os.path.join(HERE, 'installer', 'font.bin'))
 
@@ -175,6 +200,10 @@ def main():
         shutil.rmtree(iso_dir)
     for d in ('boot/grub/fonts', 'ouatos/licenses', 'EFI/BOOT'):
         os.makedirs(os.path.join(iso_dir, d))
+    if os.path.isdir(os.path.join(fw_dir, 'firmware')):
+        shutil.copytree(os.path.join(fw_dir, 'firmware'), os.path.join(iso_dir, 'ouatos/firmware'))
+        for f in os.listdir(os.path.join(fw_dir, 'licenses')):
+            shutil.copy2(os.path.join(fw_dir, 'licenses', f), os.path.join(iso_dir, 'ouatos/licenses', f))
     n = mklive.write_cpio_gz(live, os.path.join(iso_dir, 'boot/initrd.img'),
                              [('dev/console', 0o020600, 5, 1), ('dev/null', 0o020666, 1, 3)])
     print('   initramfs: %.1f MiB' % (n / 2**20))
@@ -232,6 +261,8 @@ def main():
             '%s installer medium\n\n'
             'Boots on UEFI machines only (Secure Boot must be off: the bootloader is unsigned) and installs %s.\n'
             'Contents: boot/ (kernel, installer initramfs, GRUB), ouatos/rootfs.txz (the system that gets installed, your rootfs.tar.xz unchanged).\n'
+            'ouatos/firmware/ (if present): Debian non-free-firmware packages for network adapters; the installer installs the\n'
+            'ones whose adapters it finds in the machine.\n'
             'Third-party notices: ouatos/licenses/.\n' % (sysname, sysname))
 
     step('Writing the ISO 9660 image')

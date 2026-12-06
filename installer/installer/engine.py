@@ -6,7 +6,9 @@ driven by the graphical front-end, the text fallback, or the test-suite.
 import ctypes
 import errno
 import fcntl
+import fnmatch
 import glob
+import hashlib
 import json
 import lzma
 import math
@@ -145,6 +147,64 @@ def load_media_info(media):
     info.setdefault('system_users', [])
     info.setdefault('system_groups', [])
     return info
+
+
+# ---------------------------------------------------------------------------
+# network firmware bundled on the medium (build/firmware.py writes it)
+# ---------------------------------------------------------------------------
+FIRMWARE_MANIFEST = 'firmware/firmware.json'
+FIRMWARE_STAGE = 'tmp/ouatos-fw-'       # .deb files are staged as /tmp/ouatos-fw-<file> in the target (no new directory)
+_FW_NAME = re.compile(r'[a-z0-9][a-z0-9+.-]{0,99}')
+_FW_FILE = re.compile(r'[A-Za-z0-9_.-]{1,60}\.deb')
+
+
+def hw_modaliases(sysdir='/sys/devices'):
+    """The modalias of every device the kernel has found (PCI, USB, SDIO, ...): what a driver's alias patterns match."""
+    found = set()
+    for dirpath, _dirs, files in os.walk(sysdir):
+        if 'modalias' in files:
+            try:
+                with open(os.path.join(dirpath, 'modalias')) as f:
+                    v = f.read(512).strip()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if v:
+                found.add(v)
+    return found
+
+
+def load_firmware_manifest(media):
+    """The packages listed in the medium's firmware table: [{name, version, file, size, sha256, patterns}], [] if none.
+
+    Entries that do not look right are dropped: names from the medium end up in paths and in a command line."""
+    try:
+        raw = as_media(media).read_small((FIRMWARE_MANIFEST,))
+        data = json.loads(raw.decode()) if raw else None
+    except (OSError, ValueError, _media.MediaError):
+        return []
+    pkgs = data.get('packages') if isinstance(data, dict) else None
+    out = []
+    for e in pkgs if isinstance(pkgs, list) else []:
+        if (isinstance(e, dict) and isinstance(e.get('name'), str) and _FW_NAME.fullmatch(e['name'])
+                and isinstance(e.get('file'), str) and _FW_FILE.fullmatch(e['file'])
+                and isinstance(e.get('version'), str) and re.fullmatch(r'[A-Za-z0-9.+~:-]{1,100}', e['version'])
+                and isinstance(e.get('size'), int) and 0 < e['size'] < 1 << 30
+                and isinstance(e.get('sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', e['sha256'])
+                and isinstance(e.get('patterns'), list) and len(e['patterns']) < 50000
+                and all(isinstance(p, str) and 0 < len(p) < 300 for p in e['patterns'])):
+            out.append(e)
+    return out
+
+
+def match_firmware(packages, modaliases):
+    """[(package, first matching device modalias)] for the packages that have a device-ID pattern matching a device."""
+    hits = []
+    for e in packages:
+        rx = re.compile('|'.join(fnmatch.translate(p) for p in e['patterns']))
+        alias = next((a for a in sorted(modaliases) if rx.fullmatch(a)), None)
+        if alias:
+            hits.append((e, alias))
+    return hits
 
 
 # ---------------------------------------------------------------------------
@@ -445,10 +505,11 @@ class KernelPartitions:
 
 
 class Env:
-    def __init__(self, media='/run/iso', target='/mnt/target', scanner=None, mke2fs=None):
+    def __init__(self, media='/run/iso', target='/mnt/target', scanner=None, mke2fs=None, modaliases=None):
         self.media, self.target = as_media(media), target
         self.scanner = scanner or KernelPartitions()
         self._mke2fs = mke2fs
+        self.modaliases = modaliases or hw_modaliases       # tests replace it with a fixed set of devices
 
     def mke2fs(self):
         if self._mke2fs:
@@ -844,7 +905,98 @@ class Installer:
                 r = self.ch.run(cmd, check=False)
                 if r.returncode != 0:
                     log('WARNING: %s exited with status %d' % (' '.join(cmd), r.returncode))
+        self.install_network_firmware()
         self.progress(3, 1.0, 'User "%s" created' % cfg.username)
+
+    # -------------------------------------------------------------- network firmware
+    def install_network_firmware(self):
+        """Installs the bundled Debian firmware-* packages that the machine's network adapters need.
+
+        Which adapters are present is read from the kernel's device list and matched against the table on the medium
+        (build/firmware.py).  Every package with a matching adapter is installed; if there is none (or no bundle, or
+        anything goes wrong) the installation simply carries on without."""
+        media = getattr(self.env, 'media', None)
+        if media is None:
+            return
+        staged = []
+        try:
+            packages = load_firmware_manifest(media)
+            if not packages:
+                log('network firmware: none on the medium')
+                return
+            aliases = (getattr(self.env, 'modaliases', None) or hw_modaliases)()
+            hits = match_firmware(packages, aliases)
+            if not hits:
+                log('network firmware: no adapter among %d devices needs one of the %d bundled packages'
+                    % (len(aliases), len(packages)))
+                return
+            tgt = self.env.target
+            if not os.path.exists(policy.tpath(tgt, 'usr/bin/dpkg', follow=True)):
+                log('network firmware: the new system has no dpkg; skipped')
+                return
+            self.progress(3, 0.8, 'Installing network firmware')
+            todo = []
+            for e, alias in hits:
+                log('network firmware: %s %s for device %s' % (e['name'], e['version'], alias))
+                if self._fw_up_to_date(e):
+                    log('network firmware: %s is already installed in the same or a newer version' % e['name'])
+                    continue
+                todo.append(e)
+            for e in todo:
+                staged.append(self._stage_firmware(media, e))
+            if not staged:
+                return
+            self.progress(3, 0.85, 'Installing network firmware')
+            env = {'DEBIAN_FRONTEND': 'noninteractive'}
+            r = self.ch.run(['/usr/bin/dpkg', '-i', '--'] + ['/' + p for p in staged], check=False, env=env, timeout=1800)
+            if r.returncode != 0:
+                log('WARNING: dpkg -i of the network firmware exited with status %d; finishing configuration' % r.returncode)
+                self.ch.run(['/usr/bin/dpkg', '--configure', '-a'], check=False, env=env, timeout=1800)
+            else:
+                log('network firmware installed: %s' % ', '.join(e['name'] for e in todo))
+        except Exception as e:                      # never stop an installation for the sake of a network card
+            log('WARNING: network firmware not installed: %r' % (e,))
+        finally:
+            for rel in staged:
+                try:
+                    os.unlink(policy.tpath(self.env.target, rel))
+                except OSError:
+                    pass
+
+    def _fw_up_to_date(self, e):
+        """True when the new system already has this package at the bundled version or newer (never downgrade)."""
+        r = self.ch.run(['/usr/bin/dpkg-query', '-W', '--showformat=${db:Status-Abbrev} ${Version}', e['name']], check=False)
+        m = re.fullmatch(r'ii\s+(\S+)', (r.output or '').strip()) if r.returncode == 0 else None
+        if not m:
+            return False
+        return self.ch.run(['/usr/bin/dpkg', '--compare-versions', m.group(1), 'ge', e['version']], check=False).returncode == 0
+
+    def _stage_firmware(self, media, e):
+        """Copies one .deb from the medium to /tmp of the target (checked against the table); returns its path there."""
+        rel = FIRMWARE_STAGE + e['file']
+        dst = policy.tpath(self.env.target, rel)
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        h, n = hashlib.sha256(), 0
+        try:
+            with as_media(media).open_file('firmware/' + e['file']) as src, open(dst, 'wb') as out:
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    n += len(chunk)
+                    if n > e['size']:
+                        break
+                    h.update(chunk)
+                    out.write(chunk)
+        except BaseException:
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            raise
+        if n != e['size'] or h.hexdigest() != e['sha256']:
+            os.unlink(dst)
+            raise InstallError('The network firmware package %s on the medium is damaged.' % e['name'])
+        return rel
 
     # -------------------------------------------------------------- 5. bootloader
     def _grub_modules(self, platform, wanted):

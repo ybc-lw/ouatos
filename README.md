@@ -46,6 +46,10 @@ make
 
 Prebuilt installation images are also available for download from [GitHub Releases](https://github.com/ybc-lw/ouatos/releases).
 
+## Proprietary Software
+
+ouatos may include non-free firmware, depending on whether you use hardware that requires such firmware.
+
 ## Installer
 
 ![Installer Screenshot](assets/images/installer.png)
