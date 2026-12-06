@@ -50,9 +50,10 @@ that is `slim`, `verify` and `finalize`), which is what you want after anything 
   * `test-torch` – a small torch inference run, compared with a reference computation.
   * `test-llama` – runs `llama-completion` on the test model `ouatlm-Q4_K_M.gguf` and checks the output.
   * `check-versions` – `node`, `pnpm` and `llama-server` must print a version number.
-* **`finalize`** – removes the OpenSSH host keys and `etc/machine-id` / `var/lib/dbus/machine-id`, removes every `.cache`
-  directory (anything `verify` generated), and empties `sys`, `dev`, `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and
-  `var/lib/apt/lists` (the directories themselves stay).
+* **`finalize`** – removes the OpenSSH host keys and `etc/machine-id` / `var/lib/dbus/machine-id`, empties `sys`, `dev`,
+  `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and `var/lib/apt/lists` (the directories themselves stay), and finally
+  removes every `.cache` directory (anything `verify` generated) along with every `.DS_Store`, `._*` and
+  `*Zone.Identifier` file anywhere in `rootfs/` (`purge-cache-and-junk`).
 
 Steps that need the chroot get `proc`, `sys` and `dev` mounted in `rootfs/` first. Everything is unmounted again after the
 run, also after an error or Ctrl-C.
