@@ -23,22 +23,30 @@ where `VERSION_ID` is read from the image's `/etc/os-release` (resolved inside t
 reads the build host's file; `/usr/lib/os-release` is used only if `/etc/os-release` does not exist). If the file has no
 `VERSION_ID` the build stops and asks for an explicit `OUTPUT.iso`. Characters other than letters, digits and `._+-` in
 `VERSION_ID` become `_`; the name always starts with lowercase `ouatos`. The name is decided right after the image is
-unpacked, so a missing `VERSION_ID` fails the build in seconds, not at the end.
+unpacked, so a missing `VERSION_ID` fails the build before the ISO is assembled, not at the end.
 
 Needs root, xz, Pillow, mke2fs and `lsinitramfs` from initramfs-tools-core.
 
 ## What the installer does
-Welcome → Disk → Partitions → Computer name (default `ouatos`) → Account → Review → Install → Done.
-* GPT, whole disk: 512 MiB ESP (FAT32) + ext4 root (+ swap).
+Welcome → Disk → Partitions → Computer name (default `ouatos`) → Root password → Account → Review → Install → Done.
+* GPT, whole disk: 512 MiB ESP (FAT32) + ext4 root (+ swap, optional: offered from 12 GiB disks, on by default from 24 GiB).
 * Writes the OS to disk, sets `/etc/hostname`, `/etc/hosts`, `/etc/fstab` (UUIDs).
-* Asks for a **root password** (own wizard step) and sets it; creates one user (bash, in group `sudo`, which the
-  OS's sudoers already allows) whose primary group is a new group of the same name. The home directory and its
+* Asks for a **root password** (own wizard step) and sets it; creates one user (bash) whose primary group is a new group of the same name and who is also in `sudo` (which the
+  OS's sudoers already allows), `adm`, `cdrom`, `audio`, `video`, `plugdev` and `users`, as far as the image has these groups
+  (`sudo` is created if it is missing). The home directory and its
   ownership come from `useradd -m -U`.
-* Initialises `/etc/machine-id` with a fresh random ID for every installation (the file is rewritten in place, so the
-  owner and mode from the image stay).
+* Initialises `/etc/machine-id` with a fresh random ID for every installation (the rootfs builder removes the file, so it
+  is created with the installer's umask, 0644; an existing regular file would be rewritten in place and keep its owner and
+  mode) and links `/var/lib/dbus/machine-id` to it.
+* Generates a fresh set of OpenSSH host keys (`ssh-keygen -A` in the chroot): the image ships none.
 * After the accounts exist, a `dpkg --audit` smoke test runs in the chroot (result in the install log only).
 * Installs GRUB for UEFI: `EFI/BOOT/BOOTX64.EFI` + `EFI/ouatos/grubx64.efi` + NVRAM entry; the GRUB modules go to
   `/boot/grub/x86_64-efi`.
+* **Kernel command line.** `/etc/default/grub` has `GRUB_CMDLINE_LINUX_DEFAULT` with `quiet loglevel=7 ignore_loglevel
+  systemd.show_status=true nomodeset $ouatos_cpus_arg fsck.mode=skip fastboot` and a `module_blacklist=` that keeps the
+  GPU drivers (nouveau, nvidia*, amdgpu, radeon, i915, xe, virtio_gpu, vmwgfx, qxl) and the sound drivers (`snd_*`) out
+  of the installed system (`engine.MODULE_BLACKLIST`). If `grub-mkconfig` fails, the minimal `grub.cfg` the installer
+  writes instead carries the same options.
 * **`possible_cpus` is decided at every boot, not at install time.** `/etc/default/grub` has
   `GRUB_CMDLINE_LINUX_DEFAULT="quiet \$ouatos_cpus_arg ..."`, and `/boot/grub/custom.cfg` (sourced by grub.cfg through
   `41_custom`, so it survives `update-grub`) sets `ouatos_cpus_arg=possible_cpus=N`. N is the number of logical CPUs
@@ -57,10 +65,11 @@ or, for existing files, from the image.
 
 ## Layout
 * `build_iso.py`       – orchestrator (see *Building*)
-* `builder/isowriter.py` – ISO 9660 + Rock Ridge + El Torito (UEFI) + hybrid MBR writer (no xorriso needed)
-* `builder/mklive.py`    – builds the live initramfs from the OS image's own python/util-linux/kmod/udev + kernel modules
-* `builder/gen_font.py`  – pre-renders the glyph atlas used by the framebuffer GUI
-* `installer/`         – `engine.py` (disks, GPT, mkfs, extraction, accounts, GRUB), `fatfs.py` (FAT writer),
+* `build/isowriter.py`  – ISO 9660 + Rock Ridge + El Torito (UEFI) + hybrid MBR writer (no xorriso needed)
+* `build/mklive.py`     – builds the live initramfs from the OS image's own python/util-linux/kmod/udev + kernel modules
+* `build/gen_font.py`   – pre-renders the glyph atlas used by the framebuffer GUI
+* `build/rootfs_info.py` – reads the image once (os-release, kernel, users and groups, installed size, Git LFS stubs)
+* `installer/installer/` – `engine.py` (disks, GPT, mkfs, extraction, accounts, GRUB), `fatfs.py` (FAT writer),
                          `fbgui.py` (framebuffer toolkit + evdev input), `installer.py` (wizard + text fallback),
                          `policy.py` (safe paths into the target, machine-id)
 * `tests/`             – FAT / GPT / ISO validators, end-to-end engine test on a loop disk, GUI + input tests,
@@ -89,7 +98,8 @@ Because the installer fixes nothing, the archive has to be right when it is made
 ## Known limits
 UEFI only: the ISO has no BIOS boot code, and the installer always writes an ESP, never a BIOS-boot partition.
 Secure Boot must be off (GRUB is unsigned). Automatic whole-disk partitioning only. US keyboard layout.
-USB sticks: UEFI boot only (the hybrid MBR exposes the EFI image). Needs ~1 GiB RAM, 4 GiB disk.
+USB sticks: UEFI boot only (the hybrid MBR exposes the EFI image). Needs ~1 GiB RAM and a disk of at least 4 GiB, and the root partition must hold the unpacked image
+x 1.3 + 256 MiB, so an image with torch and models needs a much larger disk.
 The OS image ships no e2fsprogs/dosfstools: the installer bundles `mke2fs` from the build host (GPLv2, notice in
 `/ouatos/licenses`) and writes FAT itself; fstab disables fsck passes accordingly.
 

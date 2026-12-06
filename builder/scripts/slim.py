@@ -123,18 +123,18 @@ def step_purge_docs(opts: Options) -> None:
         delete_children(ROOTFS / rel)
 
 
-def step_purge_pip_tests(opts: Options) -> None:
-    numpy_dir = ROOTFS / "usr" / "local" / "lib" / "python3.13" / "dist-packages"
-    if not numpy_dir.is_dir():
-        log("numpy directory not found; nothing to remove")
+def step_purge_tests(opts: Options) -> None:
+    site_dir = ROOTFS / "usr" / "local" / "lib" / "python3.13" / "dist-packages"
+    if not site_dir.is_dir():
+        log("pip dist-packages directory not found; nothing to remove")
         return
     removed = 0
-    for dirpath, dirnames, _ in os.walk(numpy_dir, topdown=True, followlinks=False):
+    for dirpath, dirnames, _ in os.walk(site_dir, topdown=True, followlinks=False):
         if "tests" in dirnames:
             remove_path(Path(dirpath) / "tests")
             dirnames.remove("tests")
             removed += 1
-    log(f"removed {removed} numpy tests directories")
+    log(f"removed {removed} tests directories from pip packages")
 
 
 def step_prune_boot(opts: Options) -> None:
@@ -254,13 +254,13 @@ def step_strip_binaries(opts: Options) -> None:
 
 SCRIPT = Script(
     name="slim",
-    summary="old kernels, caches, numpy tests, bytecode, docs, boot files, debug symbols",
+    summary="old kernels, caches, pip package tests, bytecode, docs, boot files, debug symbols",
     steps=[
         Step("purge-old-kernels", "purge old kernel packages, keep the newest", step_purge_old_kernels,
              needs_chroot=True),
         Step("unmount", "unmount everything below rootfs", step_unmount),
         Step("purge-caches", "remove python, pip, npm, pnpm and corepack caches", step_purge_caches),
-        Step("purge-numpy-tests", "remove tests directories", step_purge_pip_tests),
+        Step("purge-tests", "remove tests directories of the pip packages", step_purge_tests),
         Step("purge-bytecode", "remove python bytecode", step_purge_bytecode),
         Step("purge-docs", "empty usr/share/doc, info and man", step_purge_docs),
         Step("prune-boot", "keep only the newest kernel and initrd in boot", step_prune_boot),

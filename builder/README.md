@@ -18,14 +18,13 @@ sudo python3 builder/build.py --reset          # wipe rootfs, forget progress, s
 sudo python3 builder/build.py --snapshot-date 2026-09-18   # debootstrap snapshot (this is the default)
 ```
 
-Needs root, network access, `chroot`/`mount`/`umount`, and `debootstrap` (installed with `apt-get` if it is missing).
-Fill in `builder/lists/packages.txt` first: it ships as an empty placeholder, and the whole build refuses to start while it
-lists no package. The pip packages are not a file: they are the `PIP_PACKAGES` list in `builder/core/config.py` (see *Inputs*).
+Needs root, network access, `chroot`/`mount`/`umount`, `strip` (binutils), and `debootstrap` (installed with `apt-get` if it is missing).
+`builder/lists/packages.txt` is the apt package list; the whole build refuses to start if it lists no package. The pip packages are not a file: they are the `PIP_PACKAGES` list in `builder/core/config.py` (see *Inputs*).
 
 **Running part of the build.** Names can be scripts (`system`, `python`, `slim`, `verify`, `finalize`) or single steps, in
 any mix. They run in build order, also if they are recorded as done. Because a re-run invalidates the recorded progress of
-every later step, a plain `build.py` afterwards redoes `slim` `verify` and `finalize`, which is what you want after anything that
-ran in the chroot (it can leave caches behind). Unless `debootstrap` is among the selected steps, `rootfs/` must already exist.
+every step after the selected ones, a plain `build.py` afterwards redoes all of those later steps (after `python`, for example,
+that is `slim`, `verify` and `finalize`), which is what you want after anything that ran in the chroot (it can leave caches behind). Unless `debootstrap` is among the selected steps, `rootfs/` must already exist.
 
 ## What the build does
 * **`system`**
@@ -38,11 +37,11 @@ ran in the chroot (it can leave caches behind). Unless `debootstrap` is among th
   * `copy-usr` – `assets/overlay/usr` into `rootfs/usr`.
   * `git-lfs-install` – `git lfs install --system` in the chroot.
 * **`python`**
-  * `install-torch` – every `assets/resources/torch*.whl`, installed with pip (`--break-system-packages`).
+  * `install-wheels` – every `assets/resources/*.whl` (torch, bitsandbytes, ...), installed with pip (`--break-system-packages`).
   * `install-ml-packages` – installs the packages in `PIP_PACKAGES` (`builder/core/config.py`) from PyPI with pip. An empty
     list skips the step.
-* **`slim`** – purges kernel packages older than the newest; unmounts; removes pip/npm/pnpm/corepack caches, numpy `tests`
-  directories, Python bytecode, and the contents of `usr/share/doc`, `info` and `man`; keeps only the newest `vmlinuz` and
+* **`slim`** – purges kernel packages older than the newest; unmounts; removes pip/npm/pnpm/corepack caches, every `tests`
+  directory inside the pip packages (`purge-tests`), Python bytecode, and the contents of `usr/share/doc`, `info` and `man`; keeps only the newest `vmlinuz` and
   `initrd.img` in `/boot` (no `config`, `System.map`, `*.old`); strips debug symbols from ELF executables and libraries.
 * **`verify`** – the build's own smoke checks, run in the chroot after `slim`:
   * `check-pip-imports` – verifies that every package in `PIP_IMPORT_PACKAGES` (`builder/core/config.py`) is installed and its
@@ -51,8 +50,8 @@ ran in the chroot (it can leave caches behind). Unless `debootstrap` is among th
   * `test-torch` – a small torch inference run, compared with a reference computation.
   * `test-llama` – runs `llama-completion` on the test model `ouatlm-Q4_K_M.gguf` and checks the output.
   * `check-versions` – `node`, `pnpm` and `llama-server` must print a version number.
-* **`finalize`** – removes the OpenSSH host keys and `etc/machine-id` / `var/lib/dbus/machine-id`, cleans up any caches or
-  Python bytecode and `.cache` directories generated during `verify`, and empties `sys`, `dev`, `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and
+* **`finalize`** – removes the OpenSSH host keys and `etc/machine-id` / `var/lib/dbus/machine-id`, removes every `.cache`
+  directory (anything `verify` generated), and empties `sys`, `dev`, `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and
   `var/lib/apt/lists` (the directories themselves stay).
 
 Steps that need the chroot get `proc`, `sys` and `dev` mounted in `rootfs/` first. Everything is unmounted again after the
@@ -62,7 +61,9 @@ run, also after an error or Ctrl-C.
 Checked before anything is changed, so a missing input fails in seconds. A plain run checks the inputs of all steps; when
 you name scripts or steps, only theirs are checked.
 * `builder/lists/packages.txt` – apt packages, one per line, optionally followed by a version to pin (whitespace or TAB, the
-  `dpkg-query -W` format). `#` starts a comment. **Placeholder: replace it with your list.**
+  `dpkg-query -W` format). `#` starts a comment. The shipped list deliberately has no versions, so every package comes in the
+  version the latest archive has. git, git-lfs, node, pnpm and llama.cpp are deliberately not in this list: they are not
+  managed by dpkg and arrive through `assets/overlay/usr` (`copy-usr`), which `git-lfs-install` and `check-versions` rely on.
 * `PIP_PACKAGES` in `builder/core/config.py` – the pip packages installed from PyPI, as a Python list of strings. They are
   installed after the wheels, so a package that depends on torch finds it already installed. Use bare distribution names:
   the same names go to `check-pip-imports`, which looks them up by name, so a version pin there would fail the check.
@@ -105,5 +106,5 @@ tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | xz -T0 > 
 ## Known limits
 Debian 13 `amd64` only (`core/config.py`). Needs network access during the build. The base system is pinned to the snapshot,
 but the apt packages come from the latest archive and the pip packages are as pinned as `PIP_PACKAGES` makes them (unpinned by default), so two builds
-on different days can differ. `purge-numpy-tests` looks in `usr/local/lib/python3.13/dist-packages/numpy` and does nothing
+on different days can differ. `purge-tests` only looks in `usr/local/lib/python3.13/dist-packages` and does nothing
 if that directory is absent. The build has no test suite of its own besides the `verify` script.

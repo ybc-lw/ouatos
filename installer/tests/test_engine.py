@@ -20,7 +20,7 @@ import gptcheck
 from engine import sh
 
 MIDS = []
-TAR = os.environ.get('OUATOS_TEST_TAR', '/mnt/user-data/uploads/rootfs_tar.xz')
+TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.xz')
 MEDIA = '/tmp/fakemedia'
 IMG = '/tmp/testdisk.img'
 TGT = '/tmp/tgt'

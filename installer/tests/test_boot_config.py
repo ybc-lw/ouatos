@@ -239,7 +239,9 @@ class CpuOptionInstallTests(unittest.TestCase):
         with patch.object(job, '_install_efi'):
             job.step_bootloader()
         written = {c.args[0]: c.args[1] for c in job._write.call_args_list}
-        self.assertIn('GRUB_CMDLINE_LINUX_DEFAULT="quiet \\$ouatos_cpus_arg fsck.mode=skip fastboot"', written['etc/default/grub'])
+        line = next(l for l in written['etc/default/grub'].splitlines() if l.startswith('GRUB_CMDLINE_LINUX_DEFAULT='))
+        self.assertIn('\\$ouatos_cpus_arg', line)
+        self.assertIn('module_blacklist=' + engine.MODULE_BLACKLIST, line)
         self.assertNotIn('possible_cpus=', written['etc/default/grub'])
         self.assertEqual(written['boot/grub/custom.cfg'], engine.grub_cpu_probe())
 

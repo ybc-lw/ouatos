@@ -7,7 +7,7 @@ OUTPUT.iso defaults to ouatos-<VERSION_ID>-installer-amd64.iso in the current di
 the image's /etc/os-release.
 
 Needs root (chroot/mount), Python 3 with Pillow (font atlas), mke2fs (bundled into the installer), lsinitramfs (initramfs-tools-core), and
-no external ISO authoring tools: ISO 9660, El Torito (UEFI), FAT and cpio are written by the code in builder/.
+no external ISO authoring tools: ISO 9660, El Torito (UEFI), FAT and cpio are written by the code in build/.
 """
 import json
 import os
@@ -122,7 +122,10 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     work = '/tmp/ouatos-build'
     if '--work' in sys.argv:
-        work = sys.argv[sys.argv.index('--work') + 1]
+        i = sys.argv.index('--work')
+        if i + 1 >= len(sys.argv):
+            raise SystemExit('--work needs a directory')
+        work = sys.argv[i + 1]
         args = [a for a in args if a != work]
     if len(args) not in (1, 2):
         raise SystemExit(__doc__)
@@ -153,7 +156,7 @@ def main():
     os.makedirs(rootfs)
     run(['tar', '-xf', tarball, '-C', rootfs, '--numeric-owner', '--xattrs', '--xattrs-include=*'],
         env=dict(os.environ, XZ_OPT='-T0'))
-    # the builtin xz support of tar needs the xz binary; fall back to Python if it is missing
+    # tar's built-in xz support needs the xz binary on the build host
     if not os.path.exists(os.path.join(rootfs, 'usr/lib/os-release')):
         raise SystemExit('extraction failed')
     check_image_dirs(rootfs)

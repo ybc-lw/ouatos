@@ -531,6 +531,10 @@ GRUB_EFI_MODS = ['part_gpt', 'part_msdos', 'fat', 'ext2', 'search', 'search_fs_u
                  'normal', 'configfile', 'linux', 'boot', 'echo', 'test', 'gzio', 'efi_gop', 'all_video',
                  'chain', 'loadenv', 'efifwsetup']
 USER_GROUPS = ['sudo', 'adm', 'cdrom', 'audio', 'video', 'plugdev', 'users']
+# Kernel modules kept out of the installed system (used by /etc/default/grub AND the minimal fallback grub.cfg).
+MODULE_BLACKLIST = ('nouveau,nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,'
+                    'amdgpu,radeon,i915,xe,virtio_gpu,vmwgfx,qxl,'
+                    'snd_hda_intel,snd_usb_audio,snd_hda_codec,snd_hda_core,snd_soc_core,snd_sof')
 
 # --- boot-time CPU count -----------------------------------------------------------------------------------------
 # possible_cpus is not fixed at install time: GRUB asks the firmware (UEFI hands the SMBIOS table to GRUB) how many
@@ -856,10 +860,8 @@ class Installer:
             '# Written by the %s installer.  Run `grub-mkconfig -o /boot/grub/grub.cfg` after changing it.\n'
             'GRUB_DEFAULT=0\nGRUB_TIMEOUT=5\nGRUB_DISTRIBUTOR="%s"\n'
             'GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=7 ignore_loglevel systemd.show_status=true nomodeset \\$ouatos_cpus_arg fsck.mode=skip fastboot '
-            'module_blacklist=nouveau,nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,'
-            'amdgpu,radeon,i915,xe,virtio_gpu,vmwgfx,qxl,'
-            'snd_hda_intel,snd_usb_audio,snd_hda_codec,snd_hda_core,snd_soc_core,snd_sof"\n'
-            % (BRAND, brand))
+            'module_blacklist=%s"\n'
+            % (BRAND, brand, MODULE_BLACKLIST))
         self._write('tmp/ouatos-early.cfg', grub_early_config(root.fs_uuid))
         ch = self.ch
         plat = 'x86_64-efi'
@@ -943,9 +945,9 @@ class Installer:
             'set default=0\nset timeout=5\ninsmod part_gpt\ninsmod ext2\n'
             'search --no-floppy --fs-uuid --set=root %(u)s\n'
             '%(p)s'
-            'menuentry \'%(n)s\' {\n  linux /boot/vmlinuz-%(v)s root=UUID=%(u)s ro quiet $ouatos_cpus_arg fsck.mode=skip fastboot\n  initrd /boot/initrd.img-%(v)s\n}\n'
-            'menuentry \'%(n)s (recovery mode)\' {\n  linux /boot/vmlinuz-%(v)s root=UUID=%(u)s ro single fsck.mode=skip fastboot\n'
-            '  initrd /boot/initrd.img-%(v)s\n}\n') % dict(b=BRAND, u=root.fs_uuid, n=name, v=ver, p=grub_cpu_probe()))
+            'menuentry \'%(n)s\' {\n  linux /boot/vmlinuz-%(v)s root=UUID=%(u)s ro quiet $ouatos_cpus_arg fsck.mode=skip fastboot nomodeset module_blacklist=%(bl)s\n  initrd /boot/initrd.img-%(v)s\n}\n'
+            'menuentry \'%(n)s (recovery mode)\' {\n  linux /boot/vmlinuz-%(v)s root=UUID=%(u)s ro single $ouatos_cpus_arg fsck.mode=skip fastboot nomodeset module_blacklist=%(bl)s\n'
+            '  initrd /boot/initrd.img-%(v)s\n}\n') % dict(b=BRAND, u=root.fs_uuid, n=name, v=ver, p=grub_cpu_probe(), bl=MODULE_BLACKLIST))
 
     # -------------------------------------------------------------- 6. finish
     def step_finish(self):
