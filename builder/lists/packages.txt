@@ -23,7 +23,6 @@ dracut-install
 efibootmgr
 file
 findutils
-firmware-iwlwifi
 gcc-14-base:amd64
 gettext-base
 grep

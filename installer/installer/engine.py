@@ -622,7 +622,8 @@ USER_GROUPS = ['sudo', 'adm', 'cdrom', 'audio', 'video', 'plugdev', 'users']
 # Kernel modules kept out of the installed system (used by /etc/default/grub AND the minimal fallback grub.cfg).
 MODULE_BLACKLIST = ('nouveau,nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,'
                     'amdgpu,radeon,i915,xe,virtio_gpu,vmwgfx,qxl,'
-                    'snd_hda_intel,snd_usb_audio,snd_hda_codec,snd_hda_core,snd_soc_core,snd_sof')
+                    'snd_hda_intel,snd_usb_audio,snd_hda_codec,snd_hda_core,snd_soc_core,snd_sof,'
+                    'bluetooth,btusb,btintel,btrtl,btbcm,btmtk,hci_uart')
 
 # --- boot-time CPU count -----------------------------------------------------------------------------------------
 # possible_cpus is not fixed at install time: GRUB asks the firmware (UEFI hands the SMBIOS table to GRUB) how many
