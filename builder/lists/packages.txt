@@ -199,5 +199,7 @@ tzdata
 udev
 util-linux
 wireless-regdb
+wpasupplicant
 xz-utils
 zlib1g:amd64
+zstd

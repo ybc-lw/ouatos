@@ -20,7 +20,7 @@ import gptcheck
 from engine import sh
 
 MIDS = []
-TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.xz')
+TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.zst')
 MEDIA = '/tmp/fakemedia'
 IMG = '/tmp/testdisk.img'
 TGT = '/tmp/tgt'
@@ -49,7 +49,7 @@ class LoopScanner:
 
 def setup_media():
     os.makedirs(MEDIA + '/ouatos', exist_ok=True)
-    dst = MEDIA + '/ouatos/rootfs.txz'
+    dst = MEDIA + '/ouatos/rootfs.tzst'
     if not os.path.exists(dst):
         os.symlink(TAR, dst)
     if not os.path.exists(MEDIA + '/ouatos/rootfsinfo.json'):
@@ -96,9 +96,8 @@ def run_install(swap):
 
 def archive_attrs(paths):
     """(uid, gid, mode) of the given paths as the OS image archive itself records them."""
-    import lzma
     want, found = {p.strip('/') for p in paths}, {}
-    with lzma.open(TAR, 'rb') as decoded, tarfile.open(fileobj=decoded, mode='r|') as tf:
+    with engine.ZstdFile(TAR) as decoded, tarfile.open(fileobj=decoded, mode='r|') as tf:
         for m in tf:
             n = m.name[2:] if m.name.startswith('./') else m.name
             if n.rstrip('/') in want:

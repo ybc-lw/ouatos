@@ -18,7 +18,7 @@ import sys
 
 LABEL = 'ouatos_install'
 SECTOR = 2048
-PAYLOAD_NAMES = ('rootfs.txz', 'rootfs.tar.xz')
+PAYLOAD_NAMES = ('rootfs.tzst', 'rootfs.tar.zst')
 INFO_NAMES = ('rootfsinfo.json', 'rootfs-info.json')
 OSREL_NAMES = ('os_release', 'os-release')
 DEVFILE = '/run/media.dev'

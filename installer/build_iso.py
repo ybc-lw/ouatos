@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds the ouatos installer ISO from a rootfs .tar.xz.
+"""Builds the ouatos installer ISO from a rootfs .tar.zst.
 
-usage: build_iso.py ROOTFS.tar.xz [OUTPUT.iso] [--work DIR] [--no-firmware] [--firmware-dir DIR]
+usage: build_iso.py ROOTFS.tar.zst [OUTPUT.iso] [--work DIR] [--no-firmware] [--firmware-dir DIR]
                     [--firmware-suite SUITE] [--firmware-mirror URL] [--firmware-pkgs PKG,PKG,...]
 
 OUTPUT.iso defaults to ouatos-<VERSION_ID>-installer-amd64.iso in the current directory, where VERSION_ID is read from
@@ -131,9 +131,9 @@ def grub_cfg(sysname, label):
 
 
 def parse_args(argv):
-    ap = argparse.ArgumentParser(usage='build_iso.py ROOTFS.tar.xz [OUTPUT.iso] [options]', add_help=True,
+    ap = argparse.ArgumentParser(usage='build_iso.py ROOTFS.tar.zst [OUTPUT.iso] [options]', add_help=True,
                                  description=__doc__.split('\n\n')[1] if __doc__ else None)
-    ap.add_argument('rootfs', metavar='ROOTFS.tar.xz')
+    ap.add_argument('rootfs', metavar='ROOTFS.tar.zst')
     ap.add_argument('output', metavar='OUTPUT.iso', nargs='?')
     ap.add_argument('--work', default='/tmp/ouatos-build', metavar='DIR', help='scratch directory')
     ap.add_argument('--no-firmware', action='store_true', help='do not put network adapter firmware on the ISO')
@@ -171,9 +171,8 @@ def main():
     elif os.path.exists(rootfs):
         shutil.rmtree(rootfs)
     os.makedirs(rootfs)
-    run(['tar', '-xf', tarball, '-C', rootfs, '--numeric-owner', '--xattrs', '--xattrs-include=*'],
-        env=dict(os.environ, XZ_OPT='-T0'))
-    # tar's built-in xz support needs the xz binary on the build host
+    run(['tar', '--zstd', '-xf', tarball, '-C', rootfs, '--numeric-owner', '--xattrs', '--xattrs-include=*'])
+    # tar's --zstd support needs the zstd binary on the build host
     if not os.path.exists(os.path.join(rootfs, 'usr/lib/os-release')):
         raise SystemExit('extraction failed')
     check_image_dirs(rootfs)
@@ -264,7 +263,7 @@ def main():
         f.write(
             '%s installer medium\n\n'
             'Boots on UEFI machines only (Secure Boot must be off: the bootloader is unsigned) and installs %s.\n'
-            'Contents: boot/ (kernel, installer initramfs, GRUB), ouatos/rootfs.txz (the system that gets installed, your rootfs.tar.xz unchanged).\n'
+            'Contents: boot/ (kernel, installer initramfs, GRUB), ouatos/rootfs.tzst (the system that gets installed, your rootfs.tar.zst unchanged).\n'
             'ouatos/firmware/ (if present): Debian non-free-firmware packages for network adapters; the installer installs the\n'
             'ones whose adapters it finds in the machine.\n'
             'Third-party notices: ouatos/licenses/.\n' % (sysname, sysname))
@@ -281,7 +280,7 @@ def main():
             iso.add_file(rel, src=p)
     iso.add_file('/boot/grub/efi.img', data=espimg)
     iso.add_file('/EFI/BOOT/BOOTX64.EFI', data=efi)
-    iso.add_file('/ouatos/rootfs.txz', src=tarball)   # ISO-safe name: reads the same with or without Rock Ridge
+    iso.add_file('/ouatos/rootfs.tzst', src=tarball)   # ISO-safe name: reads the same with or without Rock Ridge
     r = iso.build(out_iso, efi_boot='/boot/grub/efi.img')
     print('   %s: %.1f MiB, %d sectors, %d directories' % (out_iso, os.path.getsize(out_iso) / 2**20, r['total_sectors'], r['dirs']))
     shutil.rmtree(ob, ignore_errors=True)

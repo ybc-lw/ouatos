@@ -30,15 +30,7 @@ The current system image includes the following software and components:
 
 ## Build
 
-Use `builder/build.py` to build the root filesystem (`rootfs`), then use `installer/build_iso.py` to create the installation ISO.
-
-```bash
-sudo python3 builder/build.py
-sudo tar -cJf rootfs.tar.xz -C rootfs .
-sudo python3 installer/build_iso.py rootfs.tar.xz
-```
-
-Alternatively:
+Use `builder/build.py` to build the root filesystem (`rootfs`), then use `installer/build_iso.py` to create the installation ISO:
 
 ```bash
 make

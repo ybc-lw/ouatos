@@ -20,7 +20,7 @@ import media as installer_media
 from rootfs_info import make_rootfs_info
 
 LIVE = os.environ.get('OUATOS_TEST_LIVE', '/tmp/ouatos-builder/live')
-TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.xz')
+TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.zst')
 ISO = os.environ.get('OUATOS_TEST_ISO')
 results = []
 
@@ -39,7 +39,7 @@ def prepare_media():
     with tempfile.TemporaryDirectory(prefix='ouatos-live-media-') as medium:
         outdir = os.path.join(medium, 'ouatos')
         os.makedirs(outdir)
-        payload = os.path.join(outdir, 'rootfs.txz')
+        payload = os.path.join(outdir, 'rootfs.tzst')
         try:
             os.link(source, payload)
         except OSError:

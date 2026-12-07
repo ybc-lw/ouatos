@@ -15,6 +15,9 @@ todo*
 /rootfs/
 /*.tar.xz
 /*.txz
+/*.tar.zst
+/*.tzst
 /*.tar
 /*.tar.gz
+/*.tgz
 *.iso

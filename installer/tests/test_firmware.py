@@ -514,7 +514,7 @@ class OnTheIso(unittest.TestCase):
             data = os.urandom(300000)
             pk = [entry('firmware-realtek', 'fw00.deb', data, [R8169])]
             iso = isowriter.ISO('ouatos_install', mtime=1700000000)
-            iso.add_file('/ouatos/rootfs.txz', data=b'payload')
+            iso.add_file('/ouatos/rootfs.tzst', data=b'payload')
             iso.add_file('/ouatos/firmware/fw00.deb', data=data)
             iso.add_file('/ouatos/firmware/firmware.json', data=json.dumps({'version': 1, 'packages': pk}).encode())
             out = os.path.join(td, 'x.iso')
@@ -550,17 +550,17 @@ class CommandLine(unittest.TestCase):
         spec.loader.exec_module(cls.b)
 
     def test_defaults(self):
-        a = self.b.parse_args(['rootfs.tar.xz'])
+        a = self.b.parse_args(['rootfs.tar.zst'])
         self.assertEqual((a.rootfs, a.output, a.work, a.no_firmware, a.firmware_dir, a.firmware_suite),
-                         ('rootfs.tar.xz', None, '/tmp/ouatos-build', False, None, None))
+                         ('rootfs.tar.zst', None, '/tmp/ouatos-build', False, None, None))
         self.assertEqual(a.firmware_pkgs.split(','), firmware.DEFAULT_PACKAGES)
         self.assertEqual(a.firmware_mirror, firmware.DEFAULT_MIRROR)
 
     def test_options_in_any_position(self):
-        a = self.b.parse_args(['--work', '/w', 'r.txz', '--firmware-suite', 'trixie', 'out.iso', '--no-firmware',
+        a = self.b.parse_args(['--work', '/w', 'r.tzst', '--firmware-suite', 'trixie', 'out.iso', '--no-firmware',
                                '--firmware-dir', '/debs', '--firmware-pkgs', 'firmware-realtek,firmware-iwlwifi'])
         self.assertEqual((a.rootfs, a.output, a.work, a.no_firmware, a.firmware_dir, a.firmware_suite, a.firmware_pkgs),
-                         ('r.txz', 'out.iso', '/w', True, '/debs', 'trixie', 'firmware-realtek,firmware-iwlwifi'))
+                         ('r.tzst', 'out.iso', '/w', True, '/debs', 'trixie', 'firmware-realtek,firmware-iwlwifi'))
 
     def test_wrong_usage_exits(self):
         for argv in ([], ['a', 'b', 'c']):

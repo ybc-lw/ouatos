@@ -1,13 +1,13 @@
 """Reads the OS image once at build time and records what the installer needs to know."""
-import os, re, sys, tarfile, lzma
+import os, re, sys, tarfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'installer'))
-from engine import parse_os_release
+from engine import ZstdFile, parse_os_release
 
 
 def make_rootfs_info(tar_path):
     users, groups, total, osr, kernel = [], [], 0, None, None
     lfs = []                                    # Git LFS pointer stubs: a sign the image was built without `git lfs pull`
-    with lzma.open(tar_path, 'rb') as decoded, tarfile.open(fileobj=decoded, mode='r|') as tf:
+    with ZstdFile(tar_path) as decoded, tarfile.open(fileobj=decoded, mode='r|') as tf:
         for m in tf:
             n = m.name[2:] if m.name.startswith('./') else m.name
             data = None

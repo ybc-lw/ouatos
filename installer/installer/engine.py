@@ -9,8 +9,8 @@ import fcntl
 import fnmatch
 import glob
 import hashlib
+import io
 import json
-import lzma
 import math
 import os
 from pathlib import Path
@@ -54,6 +54,143 @@ class InstallError(Exception):
     def __init__(self, msg, detail=''):
         super().__init__(msg)
         self.detail = detail
+
+
+class ZstdError(Exception):
+    pass
+
+
+class _ZstdInBuffer(ctypes.Structure):
+    _fields_ = [('src', ctypes.c_void_p), ('size', ctypes.c_size_t), ('pos', ctypes.c_size_t)]
+
+
+class _ZstdOutBuffer(ctypes.Structure):
+    _fields_ = [('dst', ctypes.c_void_p), ('size', ctypes.c_size_t), ('pos', ctypes.c_size_t)]
+
+
+_zstd_lib = None
+
+
+def _libzstd():
+    global _zstd_lib
+    if _zstd_lib is not None:
+        return _zstd_lib
+    lib = ctypes.CDLL('libzstd.so.1')
+    lib.ZSTD_createDStream.restype = ctypes.c_void_p
+    lib.ZSTD_freeDStream.argtypes = [ctypes.c_void_p]
+    lib.ZSTD_freeDStream.restype = ctypes.c_size_t
+    lib.ZSTD_DStreamInSize.restype = ctypes.c_size_t
+    lib.ZSTD_DStreamOutSize.restype = ctypes.c_size_t
+    lib.ZSTD_decompressStream.argtypes = [ctypes.c_void_p, ctypes.POINTER(_ZstdOutBuffer), ctypes.POINTER(_ZstdInBuffer)]
+    lib.ZSTD_decompressStream.restype = ctypes.c_size_t
+    lib.ZSTD_isError.argtypes = [ctypes.c_size_t]
+    lib.ZSTD_isError.restype = ctypes.c_uint
+    lib.ZSTD_getErrorName.argtypes = [ctypes.c_size_t]
+    lib.ZSTD_getErrorName.restype = ctypes.c_char_p
+    lib.ZSTD_compressBound.argtypes = [ctypes.c_size_t]
+    lib.ZSTD_compressBound.restype = ctypes.c_size_t
+    lib.ZSTD_compress.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+    lib.ZSTD_compress.restype = ctypes.c_size_t
+    _zstd_lib = lib
+    return lib
+
+
+def zstd_compress(data, level=3):
+    """Compress bytes into a zstd frame using libzstd."""
+    lib = _libzstd()
+    raw = bytes(data)
+    cap = lib.ZSTD_compressBound(len(raw))
+    dst = ctypes.create_string_buffer(cap)
+    src = ctypes.create_string_buffer(raw, len(raw))
+    n = lib.ZSTD_compress(dst, cap, src, len(raw), level)
+    if lib.ZSTD_isError(n):
+        raise ZstdError('zstd compression error: %s' % lib.ZSTD_getErrorName(n).decode('utf-8', 'replace'))
+    return dst.raw[:n]
+
+
+class _ZstdStream(io.RawIOBase):
+    """Streaming zstd decompressor backed by libzstd.so.1."""
+
+    def __init__(self, fp, own_fp):
+        self._fp = fp
+        self._own_fp = own_fp
+        self._lib = _libzstd()
+        self._dstream = self._lib.ZSTD_createDStream()
+        if not self._dstream:
+            raise ZstdError('ZSTD_createDStream failed')
+        self._in_size = self._lib.ZSTD_DStreamInSize()
+        self._out_size = self._lib.ZSTD_DStreamOutSize()
+        self._in_mem = ctypes.create_string_buffer(self._in_size)
+        self._out_mem = ctypes.create_string_buffer(self._out_size)
+        self._in_ptr = ctypes.addressof(self._in_mem)
+        self._out_ptr = ctypes.addressof(self._out_mem)
+        self._in_buf = _ZstdInBuffer(self._in_ptr, 0, 0)
+        self._pending = b''
+        self._eof = False
+        self._last_ret = 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        if self.closed:
+            raise ValueError('I/O operation on closed file')
+        n = len(b)
+        if n == 0:
+            return 0
+        while not self._pending:
+            if self._in_buf.pos == self._in_buf.size:
+                if self._eof:
+                    if self._last_ret != 0:
+                        raise EOFError('Compressed file ended before the end-of-stream marker was reached')
+                    return 0
+                chunk = self._fp.read(self._in_size)
+                if not chunk:
+                    self._eof = True
+                    if self._last_ret != 0:
+                        raise EOFError('Compressed file ended before the end-of-stream marker was reached')
+                    return 0
+                ctypes.memmove(self._in_ptr, chunk, len(chunk))
+                self._in_buf.size = len(chunk)
+                self._in_buf.pos = 0
+            out = _ZstdOutBuffer(self._out_ptr, self._out_size, 0)
+            ret = self._lib.ZSTD_decompressStream(self._dstream, ctypes.byref(out), ctypes.byref(self._in_buf))
+            if self._lib.ZSTD_isError(ret):
+                msg = self._lib.ZSTD_getErrorName(ret).decode('utf-8', 'replace')
+                raise ZstdError('zstd decompression error: %s' % msg)
+            self._last_ret = ret
+            if out.pos:
+                self._pending = self._out_mem.raw[:out.pos]
+                break
+        take = min(n, len(self._pending))
+        b[:take] = self._pending[:take]
+        self._pending = self._pending[take:]
+        return take
+
+    def close(self):
+        if not self.closed:
+            try:
+                if self._dstream:
+                    self._lib.ZSTD_freeDStream(self._dstream)
+                    self._dstream = None
+                if self._own_fp and self._fp is not None:
+                    self._fp.close()
+            finally:
+                super().close()
+
+
+class ZstdFile(io.BufferedReader):
+    """Readable file-like wrapper for decompressing a zstd stream or path."""
+
+    def __init__(self, file):
+        own = isinstance(file, (str, os.PathLike))
+        fp = open(file, 'rb') if own else file
+        try:
+            super().__init__(_ZstdStream(fp, own))
+        except BaseException:
+            if own:
+                fp.close()
+            raise
 
 
 def sh(cmd, input=None, check=True, env=None, what=None, timeout=None):
@@ -818,12 +955,12 @@ class Installer:
         total = src.payload_size()
         self.progress(2, 0, 'Copying files')
         cmd = ['tar', '-x', '-p', '--numeric-owner', '--xattrs', '--xattrs-include=*', '-C', tgt, '-f', '-']
-        log('$ ' + ' '.join(cmd) + '   (fed by an xz decoder)')
+        log('$ ' + ' '.join(cmd) + '   (fed by a zstd decoder)')
         errf = open('/tmp/ouatos-tar.err', 'wb')
         tp = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errf)
         last = 0.0
         try:
-            with src.open_payload() as f, lzma.LZMAFile(f) as decoded:
+            with src.open_payload() as f, ZstdFile(f) as decoded:
                 while True:
                     chunk = decoded.read(1 << 20)
                     if not chunk:

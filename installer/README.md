@@ -1,7 +1,7 @@
 # ouatos installer ISO — build sources
 
 The installer ISO boots on **UEFI** machines, shows a graphical installer and installs the OS image it carries
-(`/ouatos/rootfs.txz`, byte-identical to the rootfs.tar.xz it was built from). BIOS (legacy) boot is not supported.
+(`/ouatos/rootfs.tzst`, byte-identical to the rootfs.tar.zst it was built from). BIOS (legacy) boot is not supported.
 
 The installer finds the medium by scanning every block device for an ISO 9660 volume labelled `ouatos_install` and
 reads the payload straight from the device (`installer/media.py`): no mount, so it does not depend on the kernel's
@@ -10,7 +10,7 @@ isofs driver, Rock Ridge, blkid or udev. If the medium cannot be found, /init pr
 ## Building
 
 ```
-sudo python3 build_iso.py rootfs.tar.xz [OUTPUT.iso] [--work DIR]
+sudo python3 build_iso.py rootfs.tar.zst [OUTPUT.iso] [--work DIR]
 ```
 
 Without `OUTPUT.iso` the file is written to the current directory as
@@ -25,7 +25,7 @@ reads the build host's file; `/usr/lib/os-release` is used only if `/etc/os-rele
 `VERSION_ID` become `_`; the name always starts with lowercase `ouatos`. The name is decided right after the image is
 unpacked, so a missing `VERSION_ID` fails the build before the ISO is assembled, not at the end.
 
-Needs root, xz, Pillow, mke2fs and `lsinitramfs` from initramfs-tools-core. Network firmware (below) also needs `apt-get`,
+Needs root, zstd, Pillow, mke2fs and `lsinitramfs` from initramfs-tools-core. Network firmware (below) also needs `apt-get`,
 `debian-archive-keyring` (the image's own copy is used if it has one) and network access to a Debian mirror.
 
 ### Network adapter firmware
@@ -39,10 +39,10 @@ firmware-bnx2 firmware-bnx2x firmware-qlogic firmware-netronome firmware-misc-no
 `--firmware-pkgs`). A missing package stops the build; a package that no network driver of the image's kernel uses is left out.
 
 ```
-sudo python3 build_iso.py rootfs.tar.xz                          # download from deb.debian.org
-sudo python3 build_iso.py rootfs.tar.xz --firmware-suite trixie --firmware-mirror http://mirror.example/debian
-sudo python3 build_iso.py rootfs.tar.xz --firmware-dir ./debs    # use .deb files you fetched yourself (offline build)
-sudo python3 build_iso.py rootfs.tar.xz --no-firmware            # no firmware on the ISO
+sudo python3 build_iso.py rootfs.tar.zst                          # download from deb.debian.org
+sudo python3 build_iso.py rootfs.tar.zst --firmware-suite trixie --firmware-mirror http://mirror.example/debian
+sudo python3 build_iso.py rootfs.tar.zst --firmware-dir ./debs    # use .deb files you fetched yourself (offline build)
+sudo python3 build_iso.py rootfs.tar.zst --no-firmware            # no firmware on the ISO
 ```
 
 Which adapter needs which package is **not typed in anywhere**: it is derived from the image's kernel. For every driver under
@@ -118,7 +118,7 @@ or, for existing files, from the image.
 Because the installer fixes nothing, the archive has to be right when it is made:
 * **Empty directories, owners, modes, setuid/setgid bits and xattrs are kept.** The installer extracts with
   `tar -x -p --numeric-owner --xattrs --xattrs-include=*`, so create the archive the same way, for example
-  `tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | xz -T0 > rootfs.tar.xz`.
+  `tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | zstd --ultra -22 -T0 > rootfs.tar.zst`.
 * **Directories the installer works in must exist:** `/dev /proc /sys /run` (mounted for the chroot), `/tmp`
   (scratch files), `/boot` with the kernel (`vmlinuz-*`), `/usr/bin/bash`. `build_iso.py` refuses an image that lacks
   `/dev /proc /sys /run /tmp /boot`, and the installer stops with a clear message if a mount point is missing or is a

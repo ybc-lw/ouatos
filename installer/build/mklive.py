@@ -318,8 +318,8 @@ def build_live(rootfs, live, kver, installer_dir, hostmke2fs='/usr/sbin/mke2fs')
     log('(not in rootfs, skipped: %s)' % ' '.join(missing))
     for rel in ('usr/lib/systemd/systemd-udevd',):
         install_elf(rootfs, live, rel, seen)
-    # udev dlopen()s libkmod to load drivers; ldd cannot see dlopen(), so ship it explicitly
-    for rel in ('usr/lib/x86_64-linux-gnu/libkmod.so.2',):
+    # udev dlopen()s libkmod to load drivers and engine.py dlopen()s libzstd to unpack rootfs; ldd cannot see dlopen()
+    for rel in ('usr/lib/x86_64-linux-gnu/libkmod.so.2', 'usr/lib/x86_64-linux-gnu/libzstd.so.1'):
         install_elf(rootfs, live, rel, seen)
 
     pyver = os.path.basename(os.path.realpath(os.path.join(rootfs, 'usr/bin/python3')))     # e.g. python3.13
