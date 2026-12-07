@@ -174,6 +174,8 @@ class DerivedTable(unittest.TestCase):
             data = Path(out, m['file']).read_bytes()
             self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (m['size'], m['sha256']))
         self.assertEqual(manifest[0]['patterns'], sorted([R8169, R8152]))
+        self.assertEqual(manifest[0]['drivers'], {'r8152': [R8152], 'r8169': [R8169]})
+        self.assertEqual(manifest[1]['drivers'], {'mt76x2u': [MT76]})
         on_disk = json.loads(Path(out, 'firmware.json').read_text())
         self.assertEqual(on_disk['packages'], manifest)
         self.assertEqual(sorted(os.listdir(out)), ['firmware.json', 'fw00.deb', 'fw01.deb'])
@@ -252,8 +254,11 @@ class AptDownload(unittest.TestCase):
 
 
 # ------------------------------------------------------------------------------------------------ install side
-def entry(name, file, data, patterns, version='1.0'):
-    return dict(name=name, version=version, file=file, size=len(data), sha256=hashlib.sha256(data).hexdigest(), patterns=patterns)
+def entry(name, file, data, patterns, version='1.0', drivers=None):
+    d = dict(name=name, version=version, file=file, size=len(data), sha256=hashlib.sha256(data).hexdigest(), patterns=patterns)
+    if drivers is not None:
+        d['drivers'] = drivers
+    return d
 
 
 class Matching(unittest.TestCase):
@@ -264,6 +269,16 @@ class Matching(unittest.TestCase):
         self.assertEqual([(e['name'], a) for e, a in hits], [('firmware-realtek', 'pci:v000010ECd00008168sv00001043sd00008677bc02sc00i00')])
         both = here | {'usb:v0E8Dp7612d0100dcEFdsc02dp01icFFisc00ip00in00', 'usb:v0BDAp8153d3000dc00dsc00dp00ic09isc00ip00in00'}
         self.assertEqual([e['name'] for e, _ in engine.match_firmware(pk, both)], ['firmware-realtek', 'firmware-misc-nonfree'])
+
+    def test_match_drivers_picks_only_matching_modules(self):
+        pk = [
+            entry('firmware-realtek', 'fw00.deb', b'x', [R8169, R8152], drivers={'r8169': [R8169], 'r8152': [R8152]}),
+            entry('firmware-misc-nonfree', 'fw01.deb', b'y', [MT76], drivers={'mt76x2u': [MT76]}),
+        ]
+        here = {'pci:v000010ECd00008168sv00001043sd00008677bc02sc00i00'}
+        self.assertEqual(engine.match_drivers(pk, here), ['r8169'])
+        both = here | {'usb:v0E8Dp7612d0100dcEFdsc02dp01icFFisc00ip00in00'}
+        self.assertEqual(engine.match_drivers(pk, both), ['mt76x2u', 'r8169'])
 
     def test_no_adapter_no_match(self):
         pk = [entry('firmware-realtek', 'fw00.deb', b'x', [R8169])]
@@ -291,10 +306,13 @@ class Manifest(unittest.TestCase):
 
     def test_good_and_bad_entries(self):
         good = entry('firmware-realtek', 'fw00.deb', b'x', [R8169])
+        good_drv = entry('firmware-realtek', 'fw00.deb', b'x', [R8169], drivers={'r8169': [R8169]})
         bad = [dict(good, name='../evil'), dict(good, file='../../etc/passwd'), dict(good, file='fw.deb;rm'), dict(good, sha256='zz'),
-               dict(good, size=0), dict(good, size='5'), dict(good, patterns='pci:*'), dict(good, patterns=[1]), dict(good, version='1 2'), 'x', None]
-        got = self.load({'version': 1, 'packages': bad + [good]})
-        self.assertEqual(got, [good])
+               dict(good, size=0), dict(good, size='5'), dict(good, patterns='pci:*'), dict(good, patterns=[1]), dict(good, version='1 2'),
+               dict(good, drivers='r8169'), dict(good, drivers={'../evil': [R8169]}), dict(good, drivers={'r8169': 'pci:*'}),
+               dict(good, drivers={'r8169': [1]}), 'x', None]
+        got = self.load({'version': 1, 'packages': bad + [good, good_drv]})
+        self.assertEqual(got, [good, good_drv])
 
     def test_absent_or_broken_means_nothing(self):
         self.assertEqual(self.load(None), [])
@@ -333,13 +351,16 @@ class InstallFirmware(unittest.TestCase):
         self.med = os.path.join(self.td, 'media')
         self.tgt = os.path.join(self.td, 'target')
         Path(self.med, 'ouatos/firmware').mkdir(parents=True)
+        Path(self.tgt, 'etc/modules-load.d').mkdir(parents=True)
         Path(self.tgt, 'tmp').mkdir(parents=True)
         Path(self.tgt, 'usr/bin').mkdir(parents=True)
         Path(self.tgt, 'usr/bin/dpkg').write_text('')
         for f, d in self.DEBS.items():
             Path(self.med, 'ouatos/firmware', f).write_bytes(d)
-        self.pk = [entry('firmware-realtek', 'fw00.deb', self.DEBS['fw00.deb'], [R8169, R8152], '20230210-5'),
-                   entry('firmware-misc-nonfree', 'fw01.deb', self.DEBS['fw01.deb'], [MT76], '20230210-5')]
+        self.pk = [entry('firmware-realtek', 'fw00.deb', self.DEBS['fw00.deb'], [R8169, R8152], '20230210-5',
+                         drivers={'r8169': [R8169], 'r8152': [R8152]}),
+                   entry('firmware-misc-nonfree', 'fw01.deb', self.DEBS['fw01.deb'], [MT76], '20230210-5',
+                         drivers={'mt76x2u': [MT76]})]
         self.write_manifest(self.pk)
 
     def write_manifest(self, pk):
@@ -360,12 +381,19 @@ class InstallFirmware(unittest.TestCase):
     def installed_args(self, ch):
         return [c for c in ch.cmds if c[:2] == ['/usr/bin/dpkg', '-i']]
 
+    def modules_load_lines(self):
+        p = Path(self.tgt, 'etc/modules-load.d/ouatos-network.conf')
+        if not p.exists():
+            return None
+        return [l for l in p.read_text().splitlines() if l and not l.startswith('#')]
+
     def test_installs_only_the_packages_for_adapters_that_are_there(self):
         ch, log = self.run_install({self.REALTEK, 'acpi:PNP0C0A:'})
         inst = self.installed_args(ch)
         self.assertEqual(inst, [['/usr/bin/dpkg', '-i', '--', '/tmp/ouatos-fw-fw00.deb']])
         self.assertEqual(ch.staged_when_installed, [True])                 # the file was in the target when dpkg ran
         self.assertEqual(os.listdir(self.tgt + '/tmp'), [])                 # ... and is gone afterwards
+        self.assertEqual(self.modules_load_lines(), ['r8169'])              # only r8169 matched, not r8152 or mt76x2u
         self.assertIn('firmware-realtek', log)
         self.assertNotIn('firmware-misc-nonfree', log)
 
@@ -374,11 +402,13 @@ class InstallFirmware(unittest.TestCase):
         self.assertEqual(self.installed_args(ch), [['/usr/bin/dpkg', '-i', '--', '/tmp/ouatos-fw-fw00.deb', '/tmp/ouatos-fw-fw01.deb']])
         self.assertEqual(ch.staged_when_installed, [True, True])
         self.assertEqual(os.listdir(self.tgt + '/tmp'), [])
+        self.assertEqual(self.modules_load_lines(), ['mt76x2u', 'r8169'])
 
     def test_no_matching_adapter_does_nothing_at_all(self):
         ch, log = self.run_install({'pci:v00008086d0000100Esv00000000sd00000000bc02sc00i00'})
         self.assertEqual(ch.cmds, [])
         self.assertEqual(os.listdir(self.tgt + '/tmp'), [])
+        self.assertIsNone(self.modules_load_lines())
         self.assertIn('no adapter', log)
 
     def test_no_bundle_on_the_medium_does_nothing(self):
@@ -405,14 +435,17 @@ class InstallFirmware(unittest.TestCase):
         ch, log = self.run_install({self.REALTEK}, dpkg_rc=1)
         self.assertIn(['/usr/bin/dpkg', '--configure', '-a'], ch.cmds)
         self.assertEqual(os.listdir(self.tgt + '/tmp'), [])
+        self.assertIsNone(self.modules_load_lines())
         self.assertIn('WARNING', log)
 
     def test_never_downgrades(self):
         ch, log = self.run_install({self.REALTEK}, installed={'firmware-realtek': '20240101-1'})
         self.assertEqual(self.installed_args(ch), [])
+        self.assertEqual(self.modules_load_lines(), ['r8169'])              # already-installed firmware still adds matched driver
         self.assertIn('already installed', log)
         ch, _ = self.run_install({self.REALTEK}, installed={'firmware-realtek': '20200101-1'})
         self.assertEqual(len(self.installed_args(ch)), 1)
+        self.assertEqual(self.modules_load_lines(), ['r8169'])
 
     def test_target_without_dpkg(self):
         os.unlink(self.tgt + '/usr/bin/dpkg')
@@ -445,6 +478,21 @@ class InstallFirmware(unittest.TestCase):
         os.symlink(str(victim), self.tgt + '/tmp/ouatos-fw-fw00.deb')
         self.run_install({self.REALTEK})
         self.assertEqual(victim.read_text(), 'do not touch')
+
+    def test_modules_load_symlink_is_replaced_not_followed(self):
+        victim = Path(self.td, 'host-modules')
+        victim.write_text('do not touch')
+        os.symlink(str(victim), self.tgt + '/etc/modules-load.d/ouatos-network.conf')
+        self.run_install({self.REALTEK})
+        self.assertEqual(victim.read_text(), 'do not touch')
+        self.assertEqual(self.modules_load_lines(), ['r8169'])
+
+    def test_missing_modules_load_dir_warns_without_creating_it(self):
+        shutil.rmtree(self.tgt + '/etc/modules-load.d')
+        ch, log = self.run_install({self.REALTEK})
+        self.assertEqual(len(self.installed_args(ch)), 1)
+        self.assertFalse(os.path.exists(self.tgt + '/etc/modules-load.d'))
+        self.assertIn('WARNING: /etc/modules-load.d is missing', log)
 
     def test_the_default_hook_reads_sysfs_and_a_test_hook_replaces_it(self):
         self.assertIs(engine.Env(media=self.med).modaliases, engine.hw_modaliases)

@@ -154,8 +154,19 @@ def load_media_info(media):
 # ---------------------------------------------------------------------------
 FIRMWARE_MANIFEST = 'firmware/firmware.json'
 FIRMWARE_STAGE = 'tmp/ouatos-fw-'       # .deb files are staged as /tmp/ouatos-fw-<file> in the target (no new directory)
+MODULES_LOAD_FILE = 'etc/modules-load.d/%s-network.conf' % BRAND
 _FW_NAME = re.compile(r'[a-z0-9][a-z0-9+.-]{0,99}')
 _FW_FILE = re.compile(r'[A-Za-z0-9_.-]{1,60}\.deb')
+_FW_MOD = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,99}')
+
+
+def _valid_patterns(pats):
+    return isinstance(pats, list) and len(pats) < 50000 and all(isinstance(p, str) and 0 < len(p) < 300 for p in pats)
+
+
+def _valid_drivers(drivers):
+    return (isinstance(drivers, dict) and len(drivers) < 5000
+            and all(isinstance(k, str) and _FW_MOD.fullmatch(k) and _valid_patterns(v) for k, v in drivers.items()))
 
 
 def hw_modaliases(sysdir='/sys/devices'):
@@ -190,21 +201,37 @@ def load_firmware_manifest(media):
                 and isinstance(e.get('version'), str) and re.fullmatch(r'[A-Za-z0-9.+~:-]{1,100}', e['version'])
                 and isinstance(e.get('size'), int) and 0 < e['size'] < 1 << 30
                 and isinstance(e.get('sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', e['sha256'])
-                and isinstance(e.get('patterns'), list) and len(e['patterns']) < 50000
-                and all(isinstance(p, str) and 0 < len(p) < 300 for p in e['patterns'])):
+                and _valid_patterns(e.get('patterns'))
+                and ('drivers' not in e or _valid_drivers(e['drivers']))):
             out.append(e)
     return out
+
+
+def _first_matching_alias(patterns, modaliases):
+    if not patterns:
+        return None
+    rx = re.compile('|'.join(fnmatch.translate(p) for p in patterns))
+    return next((a for a in sorted(modaliases) if rx.fullmatch(a)), None)
 
 
 def match_firmware(packages, modaliases):
     """[(package, first matching device modalias)] for the packages that have a device-ID pattern matching a device."""
     hits = []
     for e in packages:
-        rx = re.compile('|'.join(fnmatch.translate(p) for p in e['patterns']))
-        alias = next((a for a in sorted(modaliases) if rx.fullmatch(a)), None)
+        alias = _first_matching_alias(e['patterns'], modaliases)
         if alias:
             hits.append((e, alias))
     return hits
+
+
+def match_drivers(packages, modaliases):
+    """Sorted kernel module names from `packages` whose device-ID patterns match a device in `modaliases`."""
+    mods = set()
+    for e in packages:
+        for mod, pats in (e.get('drivers') or {}).items():
+            if _first_matching_alias(pats, modaliases):
+                mods.add(mod)
+    return sorted(mods)
 
 
 # ---------------------------------------------------------------------------
@@ -935,25 +962,30 @@ class Installer:
                 log('network firmware: the new system has no dpkg; skipped')
                 return
             self.progress(3, 0.8, 'Installing network firmware')
-            todo = []
+            todo, installed_pkgs = [], []
             for e, alias in hits:
                 log('network firmware: %s %s for device %s' % (e['name'], e['version'], alias))
                 if self._fw_up_to_date(e):
                     log('network firmware: %s is already installed in the same or a newer version' % e['name'])
+                    installed_pkgs.append(e)
                     continue
                 todo.append(e)
             for e in todo:
                 staged.append(self._stage_firmware(media, e))
-            if not staged:
-                return
-            self.progress(3, 0.85, 'Installing network firmware')
-            env = {'DEBIAN_FRONTEND': 'noninteractive'}
-            r = self.ch.run(['/usr/bin/dpkg', '-i', '--'] + ['/' + p for p in staged], check=False, env=env, timeout=1800)
-            if r.returncode != 0:
-                log('WARNING: dpkg -i of the network firmware exited with status %d; finishing configuration' % r.returncode)
-                self.ch.run(['/usr/bin/dpkg', '--configure', '-a'], check=False, env=env, timeout=1800)
-            else:
-                log('network firmware installed: %s' % ', '.join(e['name'] for e in todo))
+            if staged:
+                self.progress(3, 0.85, 'Installing network firmware')
+                env = {'DEBIAN_FRONTEND': 'noninteractive'}
+                r = self.ch.run(['/usr/bin/dpkg', '-i', '--'] + ['/' + p for p in staged], check=False, env=env, timeout=1800)
+                if r.returncode != 0:
+                    log('WARNING: dpkg -i of the network firmware exited with status %d; finishing configuration' % r.returncode)
+                    self.ch.run(['/usr/bin/dpkg', '--configure', '-a'], check=False, env=env, timeout=1800)
+                    installed_pkgs.extend(e for e in todo if self._fw_up_to_date(e))
+                else:
+                    log('network firmware installed: %s' % ', '.join(e['name'] for e in todo))
+                    installed_pkgs.extend(todo)
+            mods = match_drivers(installed_pkgs, aliases)
+            if mods:
+                self._write_network_modules(mods)
         except Exception as e:                      # never stop an installation for the sake of a network card
             log('WARNING: network firmware not installed: %r' % (e,))
         finally:
@@ -997,6 +1029,18 @@ class Installer:
             os.unlink(dst)
             raise InstallError('The network firmware package %s on the medium is damaged.' % e['name'])
         return rel
+
+    def _write_network_modules(self, mods):
+        """Write matched network driver modules to /etc/modules-load.d so systemd-modules-load loads them at boot."""
+        tgt = self.env.target
+        if not os.path.isdir(policy.tpath(tgt, 'etc/modules-load.d', follow=True)):
+            log('WARNING: /etc/modules-load.d is missing from the system image; '
+                'network drivers not added to boot startup (%s)' % ', '.join(mods))
+            return
+        self._write(MODULES_LOAD_FILE,
+                    '# Written by the %s installer. Loaded at boot by systemd-modules-load.\n%s\n'
+                    % (BRAND, '\n'.join(mods)))
+        log('network drivers configured for boot: %s' % ', '.join(mods))
 
     # -------------------------------------------------------------- 5. bootloader
     def _grub_modules(self, platform, wanted):

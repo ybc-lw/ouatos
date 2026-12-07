@@ -38,6 +38,7 @@ initramfs-tools-bin
 initramfs-tools-core	
 iproute2
 iputils-ping
+iw
 klibc-utils
 kmod
 less
@@ -186,6 +187,7 @@ python3-wheel
 python3.13
 python3.13-minimal
 readline-common
+rfkill
 sed
 sqv
 sudo
@@ -197,5 +199,6 @@ tar
 tzdata
 udev
 util-linux
+wireless-regdb
 xz-utils
 zlib1g:amd64

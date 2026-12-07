@@ -48,7 +48,8 @@ sudo python3 build_iso.py rootfs.tar.xz --no-firmware            # no firmware o
 Which adapter needs which package is **not typed in anywhere**: it is derived from the image's kernel. For every driver under
 `kernel/drivers/net/` the firmware files it asks for (`firmware=` in the module's `.modinfo`, including the modules it
 depends on) are looked up in the packages' file lists; the PCI / USB / SDIO IDs of that driver (`modules.alias`) become the
-package's match patterns, written to `ouatos/firmware/firmware.json` together with the size and sha256 of every `.deb`.
+package's match patterns (recorded both per package and per driver in `ouatos/firmware/firmware.json`), together with the
+size and sha256 of every `.deb`.
 Only patterns that name one vendor *and* one product are used (a class- or vendor-wide pattern would install a package on
 every machine with, say, any Intel device). The packages' copyright files go to `ouatos/licenses/`.
 
@@ -87,7 +88,9 @@ Welcome → Disk → Partitions → Computer name (default `ouatos`) → Root pa
   removed. Two adapters of different makers install two packages; no matching adapter, no bundle on the medium, a package
   that is already installed in the same or a newer version, or any failure (damaged file, `dpkg` error) means that nothing is
   installed or the package is skipped, it is written to the install log, and the installation carries on. `dpkg` runs the
-  packages' own triggers (`update-initramfs`) inside the chroot.
+  packages' own triggers (`update-initramfs`) inside the chroot. For every matched driver whose firmware package is installed
+  (newly or already up-to-date), its kernel module name is written to `/etc/modules-load.d/ouatos-network.conf` so
+  `systemd-modules-load` loads it at boot.
 * Every displayed name comes from the OS's own `os-release` (`engine.system_name`), and "ouatos" is forced to lowercase.
 
 **The installer creates no directories (apart from GRUB's own `/boot/grub/x86_64-efi`) and sets no ownership or modes

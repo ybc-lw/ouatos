@@ -7,12 +7,13 @@ Build time (build_iso.py)
     2. Nothing is hard-coded about which card needs which package.  The table is derived from the image's own kernel:
        for every network driver (kernel/drivers/net/**) the firmware files it asks for (MODULE_FIRMWARE, read from the
        module's .modinfo, including the modules it depends on) are looked up in the packages' file lists, and the
-       driver's PCI / USB / SDIO device-ID patterns from modules.alias become the match patterns of that package.
+       driver's PCI / USB / SDIO device-ID patterns from modules.alias are recorded per driver and per package.
     3. The .deb files and the table (firmware.json) go to /ouatos/firmware/ on the ISO.
 
 Install time (engine.Installer.install_network_firmware)
     The modalias of every device the kernel has found is matched against the patterns; the packages that match are
-    installed into the new system with dpkg.  If no device matches, nothing is done.
+    installed into the new system with dpkg, and the matched driver modules are written to /etc/modules-load.d/ so
+    systemd-modules-load loads them on every boot.  If no device matches, nothing is done.
 """
 import bz2
 import gzip
@@ -198,9 +199,9 @@ class KernelNet:
             out |= self._own_firmware(k)
         return out
 
-    def patterns_for(self, firmware_files):
-        """({device-ID patterns of the network drivers that ask for any of these files}, drivers, dropped patterns)."""
-        pats, drivers, dropped = set(), set(), 0
+    def driver_patterns_for(self, firmware_files):
+        """({driver: sorted device-ID patterns}, dropped patterns) for network drivers that ask for these files."""
+        by_driver, dropped = {}, 0
         for key in self.net:
             name = modname(key)
             alias = self.aliases.get(name, [])
@@ -212,9 +213,14 @@ class KernelNet:
             good = [a for a in alias if usable_pattern(a)]
             dropped += len(alias) - len(good)
             if good:
-                pats.update(good)
-                drivers.add(name)
-        return sorted(pats), sorted(drivers), dropped
+                by_driver.setdefault(name, set()).update(good)
+        return {name: sorted(pats) for name, pats in sorted(by_driver.items())}, dropped
+
+    def patterns_for(self, firmware_files):
+        """({device-ID patterns of the network drivers that ask for any of these files}, drivers, dropped patterns)."""
+        by_driver, dropped = self.driver_patterns_for(firmware_files)
+        pats = sorted({p for ps in by_driver.values() for p in ps})
+        return pats, sorted(by_driver), dropped
 
 
 # ---------------------------------------------------------------------------------- fetching
@@ -318,7 +324,9 @@ def build_bundle(rootfs, kver, out_dir, licenses_dir, work, names=None, suite=No
     manifest = []
     for n in names:
         d = parsed[n]
-        pats, drivers, dropped = kn.patterns_for(d.firmware)
+        by_driver, dropped = kn.driver_patterns_for(d.firmware)
+        pats = sorted({p for ps in by_driver.values() for p in ps})
+        drivers = sorted(by_driver)
         if not pats:
             log('%-22s %s: no network driver of this kernel uses its files; left out' % (n, d.version))
             continue
@@ -329,7 +337,8 @@ def build_bundle(rootfs, kver, out_dir, licenses_dir, work, names=None, suite=No
         shutil.copyfile(d.path, os.path.join(out_dir, fn))
         with open(d.path, 'rb') as f:
             sha = hashlib.sha256(f.read()).hexdigest()
-        manifest.append(dict(name=n, version=d.version, file=fn, size=os.path.getsize(d.path), sha256=sha, patterns=pats))
+        manifest.append(dict(name=n, version=d.version, file=fn, size=os.path.getsize(d.path),
+                             sha256=sha, patterns=pats, drivers=by_driver))
         if d.copyright:
             with open(os.path.join(licenses_dir, '%s.txt' % n), 'wb') as f:
                 f.write(d.copyright)

@@ -194,6 +194,11 @@ def verify(inst, disk, scanner, disk_dev):
             check(re.search(r'(?ms)^Package: %s\n(?:(?!^Package:).)*?^Status: install ok installed' % re.escape(pkg), status) is not None,
                   'network firmware %s was installed by dpkg for the pretend adapter' % pkg)
             check(not [f for f in os.listdir(VER + '/tmp') if f.startswith('ouatos-fw-')], 'the staged firmware .deb files were removed from /tmp')
+        drv = os.environ.get('OUATOS_TEST_NIC_DRIVER')
+        if os.environ.get('OUATOS_TEST_NIC_MODALIAS') and drv:
+            mod_cfg = VER + '/etc/modules-load.d/ouatos-network.conf'
+            check(os.path.isfile(mod_cfg) and drv in open(mod_cfg).read().splitlines(),
+                  'network driver %s was added to /etc/modules-load.d/ouatos-network.conf' % drv)
         expect = os.environ.get('OUATOS_TEST_EXPECT_FILE')
         if expect:
             check(os.path.exists(VER + expect), 'installed system contains %s (proves THIS rootfs was installed)' % expect)

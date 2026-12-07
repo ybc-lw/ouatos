@@ -113,6 +113,7 @@ class ImageDirTests(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 build_iso.check_image_dirs(td)
             self.assertIn('/boot/efi is missing', out.getvalue())
+            self.assertIn('/etc/modules-load.d is missing', out.getvalue())
 
 
 if __name__ == '__main__':

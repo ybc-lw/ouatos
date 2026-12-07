@@ -39,7 +39,11 @@ EFI_MODS = ['iso9660', 'fat', 'part_msdos', 'part_gpt', 'search', 'search_label'
             'configfile', 'linux', 'boot', 'echo', 'test', 'gzio', 'efi_gop', 'all_video']
 # Directories the installer needs in the image: it creates none itself.
 REQUIRED_DIRS = ['dev', 'proc', 'sys', 'run', 'tmp', 'boot']
-WANTED_DIRS = ['boot/efi']
+WANTED_DIRS = ['boot/efi', 'etc/modules-load.d']
+WANTED_DIR_NOTES = {
+    'boot/efi': 'the installed system will have no mount point for the EFI system partition',
+    'etc/modules-load.d': 'matched network drivers will not be configured for boot loading',
+}
 # Embedded configs are read by GRUB's rescue parser: use simple commands only.
 EARLY_CFG = ('search --no-floppy --label --set=root %s\n'
              'set prefix=($root)/boot/grub\n')
@@ -102,8 +106,8 @@ def check_image_dirs(rootfs):
                          % ', '.join('/' + d for d in missing))
     for d in WANTED_DIRS:
         if not real_dir(d):
-            print('\n   *** WARNING: /%s is missing from the image; the installed system will have no mount point '
-                  'for the EFI system partition.\n' % d)
+            note = WANTED_DIR_NOTES.get(d, 'some features may be unavailable')
+            print('\n   *** WARNING: /%s is missing from the image; %s.\n' % (d, note))
 
 
 def grub_cfg(sysname, label):
