@@ -30,13 +30,15 @@ The current system image includes the following software and components:
 
 ## Build
 
-Use `builder/build.py` to build the root filesystem (`rootfs`), then use `installer/build_iso.py` to create the installation ISO:
+Build the installation ISO with:
 
 ```bash
 make
 ```
 
-Prebuilt installation images are also available for download from [GitHub Releases](https://github.com/ybc-lw/ouatos/releases).
+This automatically builds the root filesystem (`rootfs`) using `builder/build.py`, then creates the installation ISO using `installer/build_iso.py`.
+
+Prebuilt installation images are available on [GitHub Releases](https://github.com/ybc-lw/ouatos/releases).
 
 ## Proprietary Software
 

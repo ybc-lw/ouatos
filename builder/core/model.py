@@ -11,10 +11,10 @@ class BuildError(Exception):
 
 @dataclass
 class Options:
-    snapshot_date: str
+    """Build options (none at the moment; kept so every step keeps the same signature)."""
 
     def as_dict(self) -> dict:
-        return {"snapshot_date": self.snapshot_date}
+        return {}
 
 
 @dataclass

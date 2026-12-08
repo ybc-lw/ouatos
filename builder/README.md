@@ -1,8 +1,9 @@
 # ouatos rootfs builder — sources
 
-Builds the OS image: a Debian 13 (trixie) `amd64` root file system in `rootfs/`. It is bootstrapped with `debootstrap` from
-a dated snapshot, extended with the project's overlays and with apt and pip packages, slimmed down, smoke-tested and
-stripped of everything that must be unique per machine. The build is 25 resumable steps in five scripts.
+Builds the OS image: a Debian 13 (trixie) `amd64` root file system in `rootfs/`. It is bootstrapped with `mmdebstrap` from
+the latest Debian 13 archive (installing only the packages of `builder/lists/packages.txt`), extended with the project's overlays and
+with pip packages, slimmed down, smoke-tested and
+stripped of everything that must be unique per machine. The build is 24 resumable steps in five scripts.
 **`builder/build.py` is the only file you run**; every script and every step is started through it.
 
 The result is the `rootfs/` directory. The build does not create an archive (see *Packaging*).
@@ -15,23 +16,22 @@ python3 builder/build.py --list                # scripts and steps, [x] = record
 sudo python3 builder/build.py slim verify finalize    # only these scripts
 sudo python3 builder/build.py test-torch       # only this step
 sudo python3 builder/build.py --reset          # wipe rootfs, forget progress, start over
-sudo python3 builder/build.py --snapshot-date 2026-09-18   # debootstrap snapshot (this is the default)
 ```
 
-Needs root, network access, `chroot`/`mount`/`umount`, `strip` (binutils), and `debootstrap` (installed with `apt-get` if it is missing).
-`builder/lists/packages.txt` is the apt package list; the whole build refuses to start if it lists no package. The pip packages are not a file: they are the `PIP_PACKAGES` list in `builder/core/config.py` (see *Inputs*).
+Needs root, network access, `chroot`/`mount`/`umount`, `strip` (binutils), and `mmdebstrap` (it must already be installed on the host; the build does not install it).
+`builder/lists/packages.txt` is the apt package list that `mmdebstrap` installs; the whole build refuses to start if it lists no package. The pip packages are not a file: they are the `PIP_PACKAGES` list in `builder/core/config.py` (see *Inputs*).
 
 **Running part of the build.** Names can be scripts (`system`, `python`, `slim`, `verify`, `finalize`) or single steps, in
 any mix. They run in build order, also if they are recorded as done. Because a re-run invalidates the recorded progress of
 every step after the selected ones, a plain `build.py` afterwards redoes all of those later steps (after `python`, for example,
-that is `slim`, `verify` and `finalize`), which is what you want after anything that ran in the chroot (it can leave caches behind). Unless `debootstrap` is among the selected steps, `rootfs/` must already exist.
+that is `slim`, `verify` and `finalize`), which is what you want after anything that ran in the chroot (it can leave caches behind). Unless `mmdebstrap` is among the selected steps, `rootfs/` must already exist.
 
 ## What the build does
 * **`system`**
-  * `debootstrap` – Debian 13 `minbase` `amd64` from `snapshot.debian.org` at `--snapshot-date`.
+  * `mmdebstrap` – Debian 13 `amd64` from the **latest** Debian archive (`deb.debian.org`: main, updates, security; components `main non-free-firmware`), with `--variant=custom`: it installs
+    exactly the packages of `builder/lists/packages.txt` (plus their dependencies), nothing else, without recommends. There
+    is no separate apt step afterwards.
   * `copy-etc` – `assets/overlay/etc` into `rootfs/etc`, except `systemd`.
-  * `apt-install` – the packages of `builder/lists/packages.txt` with `--no-install-recommends`, from the **latest** Debian
-    archive (main, updates, security), not from the snapshot. Only this step uses that source; `rootfs/etc/apt` is not touched.
   * `network-check` – a TCP connection to `deb.debian.org:80` from inside the chroot.
   * `replace-systemd` – `rootfs/etc/systemd` is replaced by `assets/overlay/etc/systemd`.
   * `copy-usr` – `assets/overlay/usr` into `rootfs/usr`.
@@ -62,8 +62,8 @@ run, also after an error or Ctrl-C.
 Checked before anything is changed, so a missing input fails in seconds. A plain run checks the inputs of all steps; when
 you name scripts or steps, only theirs are checked.
 * `builder/lists/packages.txt` – apt packages, one per line, optionally followed by a version to pin (whitespace or TAB, the
-  `dpkg-query -W` format). `#` starts a comment. The shipped list deliberately has no versions, so every package comes in the
-  version the latest archive has. git, git-lfs, node, pnpm and llama.cpp are deliberately not in this list: they are not
+  `dpkg-query -W` format). `#` starts a comment. Unpinned packages come in the version the
+  latest archive has; a pinned version must still exist there. git, git-lfs, node, pnpm and llama.cpp are deliberately not in this list: they are not
   managed by dpkg and arrive through `assets/overlay/usr` (`copy-usr`), which `git-lfs-install` and `check-versions` rely on.
 * `PIP_PACKAGES` in `builder/core/config.py` – the pip packages installed from PyPI, as a Python list of strings. They are
   installed after the wheels, so a package that depends on torch finds it already installed. Use bare distribution names:
@@ -76,8 +76,8 @@ you name scripts or steps, only theirs are checked.
 
 ## Progress
 After every finished step the build writes `__pycache__/build-progress.json` in the project root. The recorded steps always
-form a prefix of the step list, so a plain run continues at the first step that is not recorded. If the saved `--snapshot-date`
-differs from the one given, a plain run asks for `--reset` instead of mixing two bases. Step names are stable ids: renaming one
+form a prefix of the step list, so a plain run continues at the first step that is not recorded. If the saved options
+differ from the current ones, a plain run asks for `--reset` instead of mixing two bases. Step names are stable ids: renaming one
 makes it and every later step run again.
 
 ## Layout
@@ -86,7 +86,7 @@ makes it and every later step run again.
   * `system.py`, `python_pkgs.py` (script `python`), `slim.py`, `verify.py`, `finalize.py`
   * `__init__.py`         – the ordered list of scripts and the name lookup behind `build.py NAME`
 * `builder/core/`           – shared machinery
-  * `config.py` (paths, suite, snapshot date, chroot environment, `PIP_PACKAGES`, `PIP_IMPORT_PACKAGES`), `model.py` (`Step`, `Script`, `Options`, `BuildError`),
+  * `config.py` (paths, suite, chroot environment, `PIP_PACKAGES`, `PIP_IMPORT_PACKAGES`), `model.py` (`Step`, `Script`, `Options`, `BuildError`),
     `process.py` (`run`, `chroot_run`), `mounts.py`, `fsutil.py` (delete and merge helpers that never follow symlinks), `lists.py` (apt list parser),
     `preflight.py`, `progress.py`, `runner.py` (the driver), `log.py`
 * `builder/lists/`          – `packages.txt` (apt): the file you edit for system packages; pip packages are set in `core/config.py`
@@ -105,7 +105,6 @@ tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | xz -T0 > 
 ```
 
 ## Known limits
-Debian 13 `amd64` only (`core/config.py`). Needs network access during the build. The base system is pinned to the snapshot,
-but the apt packages come from the latest archive and the pip packages are as pinned as `PIP_PACKAGES` makes them (unpinned by default), so two builds
+Debian 13 `amd64` only (`core/config.py`). Needs network access during the build. The apt packages come from the latest archive and the pip packages are as pinned as `PIP_PACKAGES` makes them (unpinned by default), so two builds
 on different days can differ. `purge-tests` only looks in `usr/local/lib/python3.13/dist-packages` and does nothing
 if that directory is absent. The build has no test suite of its own besides the `verify` script.
