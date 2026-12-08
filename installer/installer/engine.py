@@ -6,9 +6,11 @@ driven by the graphical front-end, the text fallback, or the test-suite.
 import ctypes
 import errno
 import fcntl
+import fnmatch
 import glob
+import hashlib
+import io
 import json
-import lzma
 import math
 import os
 from pathlib import Path
@@ -52,6 +54,143 @@ class InstallError(Exception):
     def __init__(self, msg, detail=''):
         super().__init__(msg)
         self.detail = detail
+
+
+class ZstdError(Exception):
+    pass
+
+
+class _ZstdInBuffer(ctypes.Structure):
+    _fields_ = [('src', ctypes.c_void_p), ('size', ctypes.c_size_t), ('pos', ctypes.c_size_t)]
+
+
+class _ZstdOutBuffer(ctypes.Structure):
+    _fields_ = [('dst', ctypes.c_void_p), ('size', ctypes.c_size_t), ('pos', ctypes.c_size_t)]
+
+
+_zstd_lib = None
+
+
+def _libzstd():
+    global _zstd_lib
+    if _zstd_lib is not None:
+        return _zstd_lib
+    lib = ctypes.CDLL('libzstd.so.1')
+    lib.ZSTD_createDStream.restype = ctypes.c_void_p
+    lib.ZSTD_freeDStream.argtypes = [ctypes.c_void_p]
+    lib.ZSTD_freeDStream.restype = ctypes.c_size_t
+    lib.ZSTD_DStreamInSize.restype = ctypes.c_size_t
+    lib.ZSTD_DStreamOutSize.restype = ctypes.c_size_t
+    lib.ZSTD_decompressStream.argtypes = [ctypes.c_void_p, ctypes.POINTER(_ZstdOutBuffer), ctypes.POINTER(_ZstdInBuffer)]
+    lib.ZSTD_decompressStream.restype = ctypes.c_size_t
+    lib.ZSTD_isError.argtypes = [ctypes.c_size_t]
+    lib.ZSTD_isError.restype = ctypes.c_uint
+    lib.ZSTD_getErrorName.argtypes = [ctypes.c_size_t]
+    lib.ZSTD_getErrorName.restype = ctypes.c_char_p
+    lib.ZSTD_compressBound.argtypes = [ctypes.c_size_t]
+    lib.ZSTD_compressBound.restype = ctypes.c_size_t
+    lib.ZSTD_compress.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+    lib.ZSTD_compress.restype = ctypes.c_size_t
+    _zstd_lib = lib
+    return lib
+
+
+def zstd_compress(data, level=3):
+    """Compress bytes into a zstd frame using libzstd."""
+    lib = _libzstd()
+    raw = bytes(data)
+    cap = lib.ZSTD_compressBound(len(raw))
+    dst = ctypes.create_string_buffer(cap)
+    src = ctypes.create_string_buffer(raw, len(raw))
+    n = lib.ZSTD_compress(dst, cap, src, len(raw), level)
+    if lib.ZSTD_isError(n):
+        raise ZstdError('zstd compression error: %s' % lib.ZSTD_getErrorName(n).decode('utf-8', 'replace'))
+    return dst.raw[:n]
+
+
+class _ZstdStream(io.RawIOBase):
+    """Streaming zstd decompressor backed by libzstd.so.1."""
+
+    def __init__(self, fp, own_fp):
+        self._fp = fp
+        self._own_fp = own_fp
+        self._lib = _libzstd()
+        self._dstream = self._lib.ZSTD_createDStream()
+        if not self._dstream:
+            raise ZstdError('ZSTD_createDStream failed')
+        self._in_size = self._lib.ZSTD_DStreamInSize()
+        self._out_size = self._lib.ZSTD_DStreamOutSize()
+        self._in_mem = ctypes.create_string_buffer(self._in_size)
+        self._out_mem = ctypes.create_string_buffer(self._out_size)
+        self._in_ptr = ctypes.addressof(self._in_mem)
+        self._out_ptr = ctypes.addressof(self._out_mem)
+        self._in_buf = _ZstdInBuffer(self._in_ptr, 0, 0)
+        self._pending = b''
+        self._eof = False
+        self._last_ret = 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        if self.closed:
+            raise ValueError('I/O operation on closed file')
+        n = len(b)
+        if n == 0:
+            return 0
+        while not self._pending:
+            if self._in_buf.pos == self._in_buf.size:
+                if self._eof:
+                    if self._last_ret != 0:
+                        raise EOFError('Compressed file ended before the end-of-stream marker was reached')
+                    return 0
+                chunk = self._fp.read(self._in_size)
+                if not chunk:
+                    self._eof = True
+                    if self._last_ret != 0:
+                        raise EOFError('Compressed file ended before the end-of-stream marker was reached')
+                    return 0
+                ctypes.memmove(self._in_ptr, chunk, len(chunk))
+                self._in_buf.size = len(chunk)
+                self._in_buf.pos = 0
+            out = _ZstdOutBuffer(self._out_ptr, self._out_size, 0)
+            ret = self._lib.ZSTD_decompressStream(self._dstream, ctypes.byref(out), ctypes.byref(self._in_buf))
+            if self._lib.ZSTD_isError(ret):
+                msg = self._lib.ZSTD_getErrorName(ret).decode('utf-8', 'replace')
+                raise ZstdError('zstd decompression error: %s' % msg)
+            self._last_ret = ret
+            if out.pos:
+                self._pending = self._out_mem.raw[:out.pos]
+                break
+        take = min(n, len(self._pending))
+        b[:take] = self._pending[:take]
+        self._pending = self._pending[take:]
+        return take
+
+    def close(self):
+        if not self.closed:
+            try:
+                if self._dstream:
+                    self._lib.ZSTD_freeDStream(self._dstream)
+                    self._dstream = None
+                if self._own_fp and self._fp is not None:
+                    self._fp.close()
+            finally:
+                super().close()
+
+
+class ZstdFile(io.BufferedReader):
+    """Readable file-like wrapper for decompressing a zstd stream or path."""
+
+    def __init__(self, file):
+        own = isinstance(file, (str, os.PathLike))
+        fp = open(file, 'rb') if own else file
+        try:
+            super().__init__(_ZstdStream(fp, own))
+        except BaseException:
+            if own:
+                fp.close()
+            raise
 
 
 def sh(cmd, input=None, check=True, env=None, what=None, timeout=None):
@@ -145,6 +284,91 @@ def load_media_info(media):
     info.setdefault('system_users', [])
     info.setdefault('system_groups', [])
     return info
+
+
+# ---------------------------------------------------------------------------
+# network firmware bundled on the medium (build/firmware.py writes it)
+# ---------------------------------------------------------------------------
+FIRMWARE_MANIFEST = 'firmware/firmware.json'
+FIRMWARE_STAGE = 'tmp/ouatos-fw-'       # .deb files are staged as /tmp/ouatos-fw-<file> in the target (no new directory)
+MODULES_LOAD_FILE = 'etc/modules-load.d/%s-network.conf' % BRAND
+_FW_NAME = re.compile(r'[a-z0-9][a-z0-9+.-]{0,99}')
+_FW_FILE = re.compile(r'[A-Za-z0-9_.-]{1,60}\.deb')
+_FW_MOD = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,99}')
+
+
+def _valid_patterns(pats):
+    return isinstance(pats, list) and len(pats) < 50000 and all(isinstance(p, str) and 0 < len(p) < 300 for p in pats)
+
+
+def _valid_drivers(drivers):
+    return (isinstance(drivers, dict) and len(drivers) < 5000
+            and all(isinstance(k, str) and _FW_MOD.fullmatch(k) and _valid_patterns(v) for k, v in drivers.items()))
+
+
+def hw_modaliases(sysdir='/sys/devices'):
+    """The modalias of every device the kernel has found (PCI, USB, SDIO, ...): what a driver's alias patterns match."""
+    found = set()
+    for dirpath, _dirs, files in os.walk(sysdir):
+        if 'modalias' in files:
+            try:
+                with open(os.path.join(dirpath, 'modalias')) as f:
+                    v = f.read(512).strip()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if v:
+                found.add(v)
+    return found
+
+
+def load_firmware_manifest(media):
+    """The packages listed in the medium's firmware table: [{name, version, file, size, sha256, patterns}], [] if none.
+
+    Entries that do not look right are dropped: names from the medium end up in paths and in a command line."""
+    try:
+        raw = as_media(media).read_small((FIRMWARE_MANIFEST,))
+        data = json.loads(raw.decode()) if raw else None
+    except (OSError, ValueError, _media.MediaError):
+        return []
+    pkgs = data.get('packages') if isinstance(data, dict) else None
+    out = []
+    for e in pkgs if isinstance(pkgs, list) else []:
+        if (isinstance(e, dict) and isinstance(e.get('name'), str) and _FW_NAME.fullmatch(e['name'])
+                and isinstance(e.get('file'), str) and _FW_FILE.fullmatch(e['file'])
+                and isinstance(e.get('version'), str) and re.fullmatch(r'[A-Za-z0-9.+~:-]{1,100}', e['version'])
+                and isinstance(e.get('size'), int) and 0 < e['size'] < 1 << 30
+                and isinstance(e.get('sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', e['sha256'])
+                and _valid_patterns(e.get('patterns'))
+                and ('drivers' not in e or _valid_drivers(e['drivers']))):
+            out.append(e)
+    return out
+
+
+def _first_matching_alias(patterns, modaliases):
+    if not patterns:
+        return None
+    rx = re.compile('|'.join(fnmatch.translate(p) for p in patterns))
+    return next((a for a in sorted(modaliases) if rx.fullmatch(a)), None)
+
+
+def match_firmware(packages, modaliases):
+    """[(package, first matching device modalias)] for the packages that have a device-ID pattern matching a device."""
+    hits = []
+    for e in packages:
+        alias = _first_matching_alias(e['patterns'], modaliases)
+        if alias:
+            hits.append((e, alias))
+    return hits
+
+
+def match_drivers(packages, modaliases):
+    """Sorted kernel module names from `packages` whose device-ID patterns match a device in `modaliases`."""
+    mods = set()
+    for e in packages:
+        for mod, pats in (e.get('drivers') or {}).items():
+            if _first_matching_alias(pats, modaliases):
+                mods.add(mod)
+    return sorted(mods)
 
 
 # ---------------------------------------------------------------------------
@@ -445,10 +669,11 @@ class KernelPartitions:
 
 
 class Env:
-    def __init__(self, media='/run/iso', target='/mnt/target', scanner=None, mke2fs=None):
+    def __init__(self, media='/run/iso', target='/mnt/target', scanner=None, mke2fs=None, modaliases=None):
         self.media, self.target = as_media(media), target
         self.scanner = scanner or KernelPartitions()
         self._mke2fs = mke2fs
+        self.modaliases = modaliases or hw_modaliases       # tests replace it with a fixed set of devices
 
     def mke2fs(self):
         if self._mke2fs:
@@ -534,7 +759,8 @@ USER_GROUPS = ['sudo', 'adm', 'cdrom', 'audio', 'video', 'plugdev', 'users']
 # Kernel modules kept out of the installed system (used by /etc/default/grub AND the minimal fallback grub.cfg).
 MODULE_BLACKLIST = ('nouveau,nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,'
                     'amdgpu,radeon,i915,xe,virtio_gpu,vmwgfx,qxl,'
-                    'snd_hda_intel,snd_usb_audio,snd_hda_codec,snd_hda_core,snd_soc_core,snd_sof')
+                    'snd_hda_intel,snd_usb_audio,snd_hda_codec,snd_hda_core,snd_soc_core,snd_sof,'
+                    'bluetooth,btusb,btintel,btrtl,btbcm,btmtk,hci_uart')
 
 # --- boot-time CPU count -----------------------------------------------------------------------------------------
 # possible_cpus is not fixed at install time: GRUB asks the firmware (UEFI hands the SMBIOS table to GRUB) how many
@@ -729,12 +955,12 @@ class Installer:
         total = src.payload_size()
         self.progress(2, 0, 'Copying files')
         cmd = ['tar', '-x', '-p', '--numeric-owner', '--xattrs', '--xattrs-include=*', '-C', tgt, '-f', '-']
-        log('$ ' + ' '.join(cmd) + '   (fed by an xz decoder)')
+        log('$ ' + ' '.join(cmd) + '   (fed by a zstd decoder)')
         errf = open('/tmp/ouatos-tar.err', 'wb')
         tp = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errf)
         last = 0.0
         try:
-            with src.open_payload() as f, lzma.LZMAFile(f) as decoded:
+            with src.open_payload() as f, ZstdFile(f) as decoded:
                 while True:
                     chunk = decoded.read(1 << 20)
                     if not chunk:
@@ -844,7 +1070,115 @@ class Installer:
                 r = self.ch.run(cmd, check=False)
                 if r.returncode != 0:
                     log('WARNING: %s exited with status %d' % (' '.join(cmd), r.returncode))
+        self.install_network_firmware()
         self.progress(3, 1.0, 'User "%s" created' % cfg.username)
+
+    # -------------------------------------------------------------- network firmware
+    def install_network_firmware(self):
+        """Installs the bundled Debian firmware-* packages that the machine's network adapters need.
+
+        Which adapters are present is read from the kernel's device list and matched against the table on the medium
+        (build/firmware.py).  Every package with a matching adapter is installed; if there is none (or no bundle, or
+        anything goes wrong) the installation simply carries on without."""
+        media = getattr(self.env, 'media', None)
+        if media is None:
+            return
+        staged = []
+        try:
+            packages = load_firmware_manifest(media)
+            if not packages:
+                log('network firmware: none on the medium')
+                return
+            aliases = (getattr(self.env, 'modaliases', None) or hw_modaliases)()
+            hits = match_firmware(packages, aliases)
+            if not hits:
+                log('network firmware: no adapter among %d devices needs one of the %d bundled packages'
+                    % (len(aliases), len(packages)))
+                return
+            tgt = self.env.target
+            if not os.path.exists(policy.tpath(tgt, 'usr/bin/dpkg', follow=True)):
+                log('network firmware: the new system has no dpkg; skipped')
+                return
+            self.progress(3, 0.8, 'Installing network firmware')
+            todo, installed_pkgs = [], []
+            for e, alias in hits:
+                log('network firmware: %s %s for device %s' % (e['name'], e['version'], alias))
+                if self._fw_up_to_date(e):
+                    log('network firmware: %s is already installed in the same or a newer version' % e['name'])
+                    installed_pkgs.append(e)
+                    continue
+                todo.append(e)
+            for e in todo:
+                staged.append(self._stage_firmware(media, e))
+            if staged:
+                self.progress(3, 0.85, 'Installing network firmware')
+                env = {'DEBIAN_FRONTEND': 'noninteractive'}
+                r = self.ch.run(['/usr/bin/dpkg', '-i', '--'] + ['/' + p for p in staged], check=False, env=env, timeout=1800)
+                if r.returncode != 0:
+                    log('WARNING: dpkg -i of the network firmware exited with status %d; finishing configuration' % r.returncode)
+                    self.ch.run(['/usr/bin/dpkg', '--configure', '-a'], check=False, env=env, timeout=1800)
+                    installed_pkgs.extend(e for e in todo if self._fw_up_to_date(e))
+                else:
+                    log('network firmware installed: %s' % ', '.join(e['name'] for e in todo))
+                    installed_pkgs.extend(todo)
+            mods = match_drivers(installed_pkgs, aliases)
+            if mods:
+                self._write_network_modules(mods)
+        except Exception as e:                      # never stop an installation for the sake of a network card
+            log('WARNING: network firmware not installed: %r' % (e,))
+        finally:
+            for rel in staged:
+                try:
+                    os.unlink(policy.tpath(self.env.target, rel))
+                except OSError:
+                    pass
+
+    def _fw_up_to_date(self, e):
+        """True when the new system already has this package at the bundled version or newer (never downgrade)."""
+        r = self.ch.run(['/usr/bin/dpkg-query', '-W', '--showformat=${db:Status-Abbrev} ${Version}', e['name']], check=False)
+        m = re.fullmatch(r'ii\s+(\S+)', (r.output or '').strip()) if r.returncode == 0 else None
+        if not m:
+            return False
+        return self.ch.run(['/usr/bin/dpkg', '--compare-versions', m.group(1), 'ge', e['version']], check=False).returncode == 0
+
+    def _stage_firmware(self, media, e):
+        """Copies one .deb from the medium to /tmp of the target (checked against the table); returns its path there."""
+        rel = FIRMWARE_STAGE + e['file']
+        dst = policy.tpath(self.env.target, rel)
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        h, n = hashlib.sha256(), 0
+        try:
+            with as_media(media).open_file('firmware/' + e['file']) as src, open(dst, 'wb') as out:
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    n += len(chunk)
+                    if n > e['size']:
+                        break
+                    h.update(chunk)
+                    out.write(chunk)
+        except BaseException:
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            raise
+        if n != e['size'] or h.hexdigest() != e['sha256']:
+            os.unlink(dst)
+            raise InstallError('The network firmware package %s on the medium is damaged.' % e['name'])
+        return rel
+
+    def _write_network_modules(self, mods):
+        """Write matched network driver modules to /etc/modules-load.d so systemd-modules-load loads them at boot."""
+        tgt = self.env.target
+        if not os.path.isdir(policy.tpath(tgt, 'etc/modules-load.d', follow=True)):
+            log('WARNING: /etc/modules-load.d is missing from the system image; '
+                'network drivers not added to boot startup (%s)' % ', '.join(mods))
+            return
+        self._write(MODULES_LOAD_FILE,
+                    '# Written by the %s installer. Loaded at boot by systemd-modules-load.\n%s\n'
+                    % (BRAND, '\n'.join(mods)))
+        log('network drivers configured for boot: %s' % ', '.join(mods))
 
     # -------------------------------------------------------------- 5. bootloader
     def _grub_modules(self, platform, wanted):

@@ -18,7 +18,7 @@ import sys
 
 LABEL = 'ouatos_install'
 SECTOR = 2048
-PAYLOAD_NAMES = ('rootfs.txz', 'rootfs.tar.xz')
+PAYLOAD_NAMES = ('rootfs.tzst', 'rootfs.tar.zst')
 INFO_NAMES = ('rootfsinfo.json', 'rootfs-info.json')
 OSREL_NAMES = ('os_release', 'os-release')
 DEVFILE = '/run/media.dev'
@@ -26,6 +26,14 @@ DEVFILE = '/run/media.dev'
 
 class MediaError(Exception):
     pass
+
+
+def safe_rel(rel):
+    """A path below /ouatos/ on the medium: plain components only (no '..', no absolute path, no odd characters)."""
+    parts = rel.split('/')
+    if not rel or any(p in ('', '.', '..') or not all(c.isalnum() or c in '._-' for c in p) for p in parts):
+        raise MediaError('invalid file name on the medium: %r' % rel)
+    return rel
 
 
 # --------------------------------------------------------------------------- ISO 9660 reader
@@ -166,6 +174,14 @@ class MountedMedia:
     def open_payload(self):
         return open(self._find(PAYLOAD_NAMES), 'rb')
 
+    def open_file(self, rel):
+        """Binary file object for /ouatos/<rel> (any size); MediaError if it is not there."""
+        p = os.path.join(self.path, 'ouatos', safe_rel(rel))
+        try:
+            return open(p, 'rb')
+        except OSError as e:
+            raise MediaError('not found on the medium: ouatos/' + rel) from e
+
     def read_small(self, names):
         p = self._find(names)
         if not p:
@@ -220,6 +236,13 @@ class RawMedia:
 
     def open_payload(self):
         lba, size = self._locate(PAYLOAD_NAMES)
+        return ExtentReader(open(self.device, 'rb', buffering=0), lba * SECTOR, size)
+
+    def open_file(self, rel):
+        """Binary file object for /ouatos/<rel> (any size), read straight from the device."""
+        safe_rel(rel)
+        with open(self.device, 'rb', buffering=0) as f:
+            lba, size = IsoReader(f).lookup('ouatos/' + rel)
         return ExtentReader(open(self.device, 'rb', buffering=0), lba * SECTOR, size)
 
     def read_small(self, names):

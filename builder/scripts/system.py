@@ -1,11 +1,7 @@
-"""Script `system`: bootstrap Debian, apply the overlays, install the apt packages."""
+"""Script `system`: bootstrap Debian with mmdebstrap (only lists/packages.txt), apply the overlays."""
 from __future__ import annotations
 
-import datetime
-
-from core.config import (
-    APT_OPTIONS, APT_PACKAGES_FILE, ARCH, OVERLAY, ROOTFS, SUITE, VARIANT,
-)
+from core.config import APT_PACKAGES_FILE, ARCH, OVERLAY, ROOTFS, SUITE, VARIANT
 from core.fsutil import merge_tree, remove_path, wipe_rootfs
 from core.lists import read_package_list
 from core.log import log
@@ -13,77 +9,49 @@ from core.model import BuildError, Options, Script, Step
 from core.preflight import require_dir
 from core.process import chroot_run, run
 
-SNAPSHOT_MIRROR = "http://snapshot.debian.org/archive/debian/{stamp}/"
-
-# Packages from lists/packages.txt are installed from the latest archive, not the snapshot.
-LATEST_SOURCES = (
-    f"deb http://deb.debian.org/debian {SUITE} main non-free-firmware\n"
-    f"deb http://deb.debian.org/debian {SUITE}-updates main non-free-firmware\n"
-    f"deb http://deb.debian.org/debian-security {SUITE}-security main non-free-firmware\n"
+# Debian 13 (trixie), latest archive: main, updates, security. mmdebstrap takes these as its sources.
+SOURCES = (
+    f"deb http://deb.debian.org/debian {SUITE} main non-free-firmware",
+    f"deb http://deb.debian.org/debian {SUITE}-updates main non-free-firmware",
+    f"deb http://deb.debian.org/debian-security {SUITE}-security main non-free-firmware",
 )
-LATEST_SOURCES_FILE = "/tmp/ouatos-latest.list"  # path as seen inside the chroot
 
 NETWORK_CHECK_HOST = "deb.debian.org"
 NETWORK_CHECK_PORT = 80
 NETWORK_CHECK_TIMEOUT = 10
 
 
-def step_debootstrap(opts: Options) -> None:
-    if ROOTFS.exists() and any(ROOTFS.iterdir()):
-        log("removing the partial rootfs left by an interrupted run")
-        wipe_rootfs()
-    ROOTFS.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.date.fromisoformat(opts.snapshot_date).strftime("%Y%m%dT000000Z")
-    mirror = SNAPSHOT_MIRROR.format(stamp=stamp)
-    run([
-        "debootstrap",
-        f"--arch={ARCH}",
-        f"--variant={VARIANT}",
-        SUITE, str(ROOTFS), mirror,
-    ])
-
-
-def step_copy_etc(opts: Options) -> None:
-    merge_tree(OVERLAY / "etc", ROOTFS / "etc", skip=frozenset({"systemd"}))
-
-
-def step_apt_install(opts: Options) -> None:
+def step_mmdebstrap(opts: Options) -> None:
+    """Create rootfs with a single mmdebstrap run that installs only the packages of lists/packages.txt."""
     packages = read_package_list(APT_PACKAGES_FILE)
     specs = [
         f"{name}={version}" if version else name
         for name, version in packages
     ]
-    log(f"{len(specs)} packages from packages.txt, installed from the latest archive")
-
-    # Use the latest archive for this step only; rootfs/etc/apt is left untouched.
-    sources = ROOTFS / LATEST_SOURCES_FILE.lstrip("/")
-    sources.write_text(LATEST_SOURCES, encoding="utf-8")
-    apt_options = [
-        *APT_OPTIONS,
-        "-o", f"Dir::Etc::SourceList={LATEST_SOURCES_FILE}",
-        "-o", "Dir::Etc::SourceParts=/dev/null",
-    ]
-    # Keep service start-up scripts from running inside the chroot.
-    policy = ROOTFS / "usr" / "sbin" / "policy-rc.d"
-    policy.write_text("#!/bin/sh\nexit 101\n", encoding="utf-8")
-    policy.chmod(0o755)
+    log(f"{len(specs)} packages from packages.txt, installed directly by mmdebstrap")
+    if ROOTFS.exists() and any(ROOTFS.iterdir()):
+        log("removing the partial rootfs left by an interrupted run")
+        wipe_rootfs()
+    ROOTFS.mkdir(parents=True, exist_ok=True)
     try:
-        # Repair a half-configured state left by an interrupted run.
-        chroot_run(["dpkg", "--configure", "-a"])
-        chroot_run(["apt-get", *apt_options, "update"])
-        try:
-            chroot_run([
-                "apt-get", *apt_options, "install", "-y", "--no-install-recommends", *specs,
-            ])
-        except BuildError:
-            if any(version for _, version in packages):
-                log("hint: pinned versions in packages.txt may no longer exist in the latest archive; "
-                    "remove the version from packages.txt to install the latest version",
-                    err=True)
-            raise
-    finally:
-        remove_path(policy)
-        remove_path(sources)
+        run([
+            "mmdebstrap",
+            f"--architectures={ARCH}",
+            f"--variant={VARIANT}",        # custom: nothing but --include (and its dependencies)
+            "--format=directory",
+            f"--include={','.join(specs)}",
+            SUITE, str(ROOTFS), *SOURCES,
+        ])
+    except BuildError:
+        if any(version for _, version in packages):
+            log("hint: pinned versions in packages.txt may no longer exist in the latest archive; "
+                "remove the version from packages.txt to install the latest version",
+                err=True)
+        raise
+
+
+def step_copy_etc(opts: Options) -> None:
+    merge_tree(OVERLAY / "etc", ROOTFS / "etc", skip=frozenset({"systemd"}))
 
 
 def step_network_check(opts: Options) -> None:
@@ -134,13 +102,12 @@ def check_apt_packages() -> None:
 
 SCRIPT = Script(
     name="system",
-    summary="debootstrap, overlays, apt packages, git lfs",
+    summary="mmdebstrap (packages.txt only), overlays, git lfs",
     steps=[
-        Step("debootstrap", "debootstrap debian 13 minbase amd64 snapshot", step_debootstrap),
+        Step("mmdebstrap", "mmdebstrap debian 13 amd64 latest archive, installs only lists/packages.txt",
+             step_mmdebstrap, check=check_apt_packages),
         Step("copy-etc", "copy assets/overlay/etc (except systemd) into rootfs/etc", step_copy_etc,
              check=check_overlay_etc),
-        Step("apt-install", "install the packages listed in lists/packages.txt from the latest sources",
-             step_apt_install, needs_chroot=True, check=check_apt_packages),
         Step("network-check", f"network check: TCP {NETWORK_CHECK_HOST}:{NETWORK_CHECK_PORT}",
              step_network_check, needs_chroot=True),
         Step("replace-systemd", "replace rootfs/etc/systemd with assets/overlay/etc/systemd",

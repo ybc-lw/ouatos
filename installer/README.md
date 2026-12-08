@@ -1,7 +1,7 @@
 # ouatos installer ISO — build sources
 
 The installer ISO boots on **UEFI** machines, shows a graphical installer and installs the OS image it carries
-(`/ouatos/rootfs.txz`, byte-identical to the rootfs.tar.xz it was built from). BIOS (legacy) boot is not supported.
+(`/ouatos/rootfs.tzst`, byte-identical to the rootfs.tar.zst it was built from). BIOS (legacy) boot is not supported.
 
 The installer finds the medium by scanning every block device for an ISO 9660 volume labelled `ouatos_install` and
 reads the payload straight from the device (`installer/media.py`): no mount, so it does not depend on the kernel's
@@ -10,7 +10,7 @@ isofs driver, Rock Ridge, blkid or udev. If the medium cannot be found, /init pr
 ## Building
 
 ```
-sudo python3 build_iso.py rootfs.tar.xz [OUTPUT.iso] [--work DIR]
+sudo python3 build_iso.py rootfs.tar.zst [OUTPUT.iso] [--work DIR]
 ```
 
 Without `OUTPUT.iso` the file is written to the current directory as
@@ -25,7 +25,33 @@ reads the build host's file; `/usr/lib/os-release` is used only if `/etc/os-rele
 `VERSION_ID` become `_`; the name always starts with lowercase `ouatos`. The name is decided right after the image is
 unpacked, so a missing `VERSION_ID` fails the build before the ISO is assembled, not at the end.
 
-Needs root, xz, Pillow, mke2fs and `lsinitramfs` from initramfs-tools-core.
+Needs root, zstd, Pillow, mke2fs and `lsinitramfs` from initramfs-tools-core. Network firmware (below) also needs `apt-get`,
+`debian-archive-keyring` (the image's own copy is used if it has one) and network access to a Debian mirror.
+
+### Network adapter firmware
+
+The ISO carries Debian's non-free firmware for network adapters (`/ouatos/firmware/`). At build time
+`build/firmware.py` runs `apt-get download` against the **`non-free-firmware`** component of the Debian suite the image is
+based on (read from the image's apt sources, else `VERSION_CODENAME`; override with `--firmware-suite`), in private apt
+directories (the build host's own apt configuration is never touched; the signature is checked against
+`debian-archive-keyring.gpg`). The packages are `firmware-realtek firmware-iwlwifi firmware-atheros firmware-brcm80211
+firmware-bnx2 firmware-bnx2x firmware-qlogic firmware-netronome firmware-misc-nonfree` (`DEFAULT_PACKAGES`; change with
+`--firmware-pkgs`). A missing package stops the build; a package that no network driver of the image's kernel uses is left out.
+
+```
+sudo python3 build_iso.py rootfs.tar.zst                          # download from deb.debian.org
+sudo python3 build_iso.py rootfs.tar.zst --firmware-suite trixie --firmware-mirror http://mirror.example/debian
+sudo python3 build_iso.py rootfs.tar.zst --firmware-dir ./debs    # use .deb files you fetched yourself (offline build)
+sudo python3 build_iso.py rootfs.tar.zst --no-firmware            # no firmware on the ISO
+```
+
+Which adapter needs which package is **not typed in anywhere**: it is derived from the image's kernel. For every driver under
+`kernel/drivers/net/` the firmware files it asks for (`firmware=` in the module's `.modinfo`, including the modules it
+depends on) are looked up in the packages' file lists; the PCI / USB / SDIO IDs of that driver (`modules.alias`) become the
+package's match patterns (recorded both per package and per driver in `ouatos/firmware/firmware.json`), together with the
+size and sha256 of every `.deb`.
+Only patterns that name one vendor *and* one product are used (a class- or vendor-wide pattern would install a package on
+every machine with, say, any Intel device). The packages' copyright files go to `ouatos/licenses/`.
 
 ## What the installer does
 Welcome → Disk → Partitions → Computer name (default `ouatos`) → Root password → Account → Review → Install → Done.
@@ -55,6 +81,16 @@ Welcome → Disk → Partitions → Computer name (default `ouatos`) → Root pa
   characters and converted back to a number. If the firmware has no usable SMBIOS data, or more than 1024 CPUs, the
   option is left out and the kernel detects the CPUs itself. `grub_cpu_probe(threads=False)` counts physical cores
   instead of logical CPUs (not the default: with SMT, `possible_cpus` below the logical CPU count leaves CPUs offline).
+* **Network firmware, installed only for adapters that are really there.** In *Configuring the system* (after the accounts
+  exist) the installer reads the modalias of every device the kernel found (`/sys/devices/**/modalias`; no driver has to be
+  loaded) and matches them against `firmware.json`. Every package with a matching adapter is copied from the medium to
+  `/tmp/ouatos-fw-*.deb` of the new system (size and sha256 checked), installed there with one `dpkg -i`, and the files are
+  removed. Two adapters of different makers install two packages; no matching adapter, no bundle on the medium, a package
+  that is already installed in the same or a newer version, or any failure (damaged file, `dpkg` error) means that nothing is
+  installed or the package is skipped, it is written to the install log, and the installation carries on. `dpkg` runs the
+  packages' own triggers (`update-initramfs`) inside the chroot. For every matched driver whose firmware package is installed
+  (newly or already up-to-date), its kernel module name is written to `/etc/modules-load.d/ouatos-network.conf` so
+  `systemd-modules-load` loads it at boot.
 * Every displayed name comes from the OS's own `os-release` (`engine.system_name`), and "ouatos" is forced to lowercase.
 
 **The installer creates no directories (apart from GRUB's own `/boot/grub/x86_64-efi`) and sets no ownership or modes
@@ -67,12 +103,14 @@ or, for existing files, from the image.
 * `build_iso.py`       – orchestrator (see *Building*)
 * `build/isowriter.py`  – ISO 9660 + Rock Ridge + El Torito (UEFI) + hybrid MBR writer (no xorriso needed)
 * `build/mklive.py`     – builds the live initramfs from the OS image's own python/util-linux/kmod/udev + kernel modules
+* `build/firmware.py`   – fetches the firmware packages and derives the adapter-to-package table from the image's kernel
 * `build/gen_font.py`   – pre-renders the glyph atlas used by the framebuffer GUI
 * `build/rootfs_info.py` – reads the image once (os-release, kernel, users and groups, installed size, Git LFS stubs)
 * `installer/installer/` – `engine.py` (disks, GPT, mkfs, extraction, accounts, GRUB), `fatfs.py` (FAT writer),
                          `fbgui.py` (framebuffer toolkit + evdev input), `installer.py` (wizard + text fallback),
                          `policy.py` (safe paths into the target, machine-id)
-* `tests/`             – FAT / GPT / ISO validators, end-to-end engine test on a loop disk, GUI + input tests,
+* `tests/`             – `test_firmware.py` (offline: real .deb files, fake kernel modules, stub apt, recorded chroot),
+                         FAT / GPT / ISO validators, end-to-end engine test on a loop disk, GUI + input tests,
                          `test_vm.py` (QEMU: install the ISO, boot the result; `--guest-checks` also checks the memory
                          budget and the node / pnpm / llama-server versions inside the installed system)
 
@@ -80,7 +118,7 @@ or, for existing files, from the image.
 Because the installer fixes nothing, the archive has to be right when it is made:
 * **Empty directories, owners, modes, setuid/setgid bits and xattrs are kept.** The installer extracts with
   `tar -x -p --numeric-owner --xattrs --xattrs-include=*`, so create the archive the same way, for example
-  `tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | xz -T0 > rootfs.tar.xz`.
+  `tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | zstd --ultra -22 -T0 > rootfs.tar.zst`.
 * **Directories the installer works in must exist:** `/dev /proc /sys /run` (mounted for the chroot), `/tmp`
   (scratch files), `/boot` with the kernel (`vmlinuz-*`), `/usr/bin/bash`. `build_iso.py` refuses an image that lacks
   `/dev /proc /sys /run /tmp /boot`, and the installer stops with a clear message if a mount point is missing or is a
@@ -102,6 +140,10 @@ USB sticks: UEFI boot only (the hybrid MBR exposes the EFI image). Needs ~1 GiB 
 x 1.3 + 256 MiB, so an image with torch and models needs a much larger disk.
 The OS image ships no e2fsprogs/dosfstools: the installer bundles `mke2fs` from the build host (GPLv2, notice in
 `/ouatos/licenses`) and writes FAT itself; fstab disables fsck passes accordingly.
+
+Network firmware: only adapters (PCI, USB, SDIO) whose driver sits under `drivers/net/` are covered; Bluetooth, audio and
+GPU firmware are not bundled. Nothing configures the network (no Wi-Fi credentials): the firmware only lets the kernel bring
+the adapter up. The firmware is non-free: check the copyright files in `ouatos/licenses/` before redistributing the ISO.
 
 ## The target is a foreign file system
 Absolute symlinks in the OS image (`/var/run -> /run`, ...) mean something different inside the new system than on the

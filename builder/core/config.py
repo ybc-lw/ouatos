@@ -38,10 +38,7 @@ STATE_FILE = STATE_DIR / "build-progress.json"
 
 SUITE = "trixie"  # Debian 13
 ARCH = "amd64"
-VARIANT = "minbase"
-DEFAULT_SNAPSHOT_DATE = "2026-09-18"
-
-HOST_KEYRING = Path("/usr/share/keyrings/debian-archive-keyring.gpg")
+VARIANT = "custom"  # mmdebstrap: install only what lists/packages.txt names
 
 # Environment used for every command executed inside the chroot.
 CHROOT_ENV = {

@@ -56,29 +56,46 @@ def step_purge_dirs(opts: Options) -> None:
         delete_children(ROOTFS / rel)
 
 
-def step_purge_dot_cache(opts: Options) -> None:
-    """Remove every .cache directory anywhere inside rootfs."""
+def _is_junk_file(name: str) -> bool:
+    """macOS / Windows leftovers: .DS_Store, AppleDouble ._* files, *Zone.Identifier streams."""
+    return name == ".DS_Store" or name.startswith("._") or name.endswith("Zone.Identifier")
+
+
+def step_purge_cache_and_junk(opts: Options) -> None:
+    """Remove every .cache directory and .DS_Store / ._* / *Zone.Identifier file inside rootfs."""
     if mounts_under(ROOTFS):
         raise BuildError("rootfs still has mounts")
-    removed = 0
-    for dirpath, dirnames, _ in os.walk(ROOTFS, topdown=True, followlinks=False):
+    removed_caches = 0
+    removed_junk = 0
+    for dirpath, dirnames, filenames in os.walk(ROOTFS, topdown=True, followlinks=False):
         if ".cache" in dirnames:
             target = Path(dirpath) / ".cache"
             log(f"removing {target.relative_to(ROOTFS)}")
             remove_path(target)
             dirnames.remove(".cache")  # Prune the removed directory from further traversal.
-            removed += 1
-    log(f"removed {removed} .cache directories")
+            removed_caches += 1
+        for name in filenames:
+            if _is_junk_file(name):
+                target = Path(dirpath) / name
+                log(f"removing {target.relative_to(ROOTFS)}")
+                remove_path(target)
+                removed_junk += 1
+    log(
+        f"removed {removed_caches} .cache directories and "
+        f"{removed_junk} .DS_Store / ._* / *Zone.Identifier files"
+    )
 
 
 SCRIPT = Script(
     name="finalize",
-    summary="openssh host keys, machine-id, runtime directories",
+    summary="openssh host keys, machine-id, runtime directories, .cache and junk files",
     steps=[
         Step("remove-openssh-host-keys", "remove generated OpenSSH host keys", step_remove_openssh_host_keys),
         Step("remove-machine-id", "remove etc/machine-id and var/lib/dbus/machine-id", step_remove_machine_id),
         Step("purge-dirs", "empty sys, dev, proc, tmp, var/tmp, var/cache, var/log, var/lib/apt/lists",
              step_purge_dirs),
-        Step("purge-dot-cache", "remove all .cache directories in rootfs", step_purge_dot_cache),
+        Step("purge-cache-and-junk",
+             "remove .cache directories and .DS_Store, ._* and *Zone.Identifier files in rootfs",
+             step_purge_cache_and_junk),
     ],
 )

@@ -5,9 +5,10 @@ all: build
 
 build:
 	sudo python3 builder/build.py
-	sudo tar -cJf rootfs.tar.xz -C rootfs .
-	sudo python3 installer/build_iso.py rootfs.tar.xz
+	time sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs . || sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .
+	sudo python3 installer/build_iso.py rootfs.tar.zst
 
 clean:
-	sudo rm -rf rootfs rootfs.tar.xz *.iso
-	sudo find . -type d -name "__pycache__" -prune -exec rm -rf {} +
+	sudo rm -rf rootfs rootfs.tar.zst *.iso
+	sudo find . -type d -name '__pycache__' -exec rm -rf {} + 
+	sudo find . -type f \( -name '.DS_Store' -o -name '._*' -o -name '*Zone.Identifier' \) -delete

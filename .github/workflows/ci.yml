@@ -64,28 +64,28 @@ jobs:
           docker run --rm --privileged -v "$PWD":/work -w /work debian:trixie bash -euxo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
-            apt-get install -y --no-install-recommends python3 debootstrap debian-archive-keyring ca-certificates binutils
+            apt-get install -y --no-install-recommends python3 mmdebstrap debian-archive-keyring ca-certificates binutils
             python3 builder/build.py
           '
           sudo du -sh rootfs
 
-      - name: Package rootfs.tar.xz
+      - name: Package rootfs.tar.zst
         # Keep owners, modes and xattrs: the installer fixes none of them.
         run: |
           mounts=$(findmnt -rn -o TARGET || true)
           if grep -q "^$PWD/rootfs" <<< "$mounts"; then
             echo "::error::rootfs still has mounts below it"; exit 1
           fi
-          sudo tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | xz -T0 > rootfs.tar.xz
-          ls -lh rootfs.tar.xz
+          sudo tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | zstd -T0 > rootfs.tar.zst
+          ls -lh rootfs.tar.zst
           sudo rm -rf rootfs
           df -h /
 
       - name: Build the installer iso (installer/build_iso.py)
         # Without an output argument the file is named ouatos-<VERSION_ID>-installer-amd64.iso.
         run: |
-          sudo python3 installer/build_iso.py rootfs.tar.xz
-          rm -f rootfs.tar.xz
+          sudo python3 installer/build_iso.py rootfs.tar.zst
+          rm -f rootfs.tar.zst
           ls -lh ouatos-*-installer-amd64.iso
 
       - name: Install in QEMU and check the installed system
@@ -117,5 +117,5 @@ jobs:
           name: ouatos-installer-iso
           path: ouatos-*-installer-amd64.iso
           if-no-files-found: error
-          compression-level: 0   # the payload inside is already xz-compressed
+          compression-level: 0   # the payload inside is already zstd-compressed
           retention-days: 14

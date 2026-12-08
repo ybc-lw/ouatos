@@ -30,21 +30,19 @@ The current system image includes the following software and components:
 
 ## Build
 
-Use `builder/build.py` to build the root filesystem (`rootfs`), then use `installer/build_iso.py` to create the installation ISO.
-
-```bash
-sudo python3 builder/build.py
-sudo tar -cJf rootfs.tar.xz -C rootfs .
-sudo python3 installer/build_iso.py rootfs.tar.xz
-```
-
-Alternatively:
+Build the installation ISO with:
 
 ```bash
 make
 ```
 
-Prebuilt installation images are also available for download from [GitHub Releases](https://github.com/ybc-lw/ouatos/releases).
+This automatically builds the root filesystem (`rootfs`) using `builder/build.py`, then creates the installation ISO using `installer/build_iso.py`.
+
+Prebuilt installation images are available on [GitHub Releases](https://github.com/ybc-lw/ouatos/releases).
+
+## Proprietary Software
+
+ouatos may include non-free firmware, depending on whether you use hardware that requires such firmware.
 
 ## Installer
 

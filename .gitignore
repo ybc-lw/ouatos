@@ -13,6 +13,11 @@ node_modules/
 *.crdownload
 todo*
 /rootfs/
-/rootfs.tar.xz
-/rootfs.txz
+/*.tar.xz
+/*.txz
+/*.tar.zst
+/*.tzst
+/*.tar
+/*.tar.gz
+/*.tgz
 *.iso

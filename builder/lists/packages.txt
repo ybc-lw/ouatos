@@ -23,7 +23,6 @@ dracut-install
 efibootmgr
 file
 findutils
-firmware-iwlwifi
 gcc-14-base:amd64
 gettext-base
 grep
@@ -38,6 +37,7 @@ initramfs-tools-bin
 initramfs-tools-core	
 iproute2
 iputils-ping
+iw
 klibc-utils
 kmod
 less
@@ -186,6 +186,7 @@ python3-wheel
 python3.13
 python3.13-minimal
 readline-common
+rfkill
 sed
 sqv
 sudo
@@ -197,5 +198,8 @@ tar
 tzdata
 udev
 util-linux
+wireless-regdb
+wpasupplicant
 xz-utils
 zlib1g:amd64
+zstd

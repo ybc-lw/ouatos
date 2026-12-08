@@ -14,13 +14,13 @@ check(iso.rock, 'Rock Ridge present (SP + ER on root ".")')
 check(True, '%d entries parsed; records sorted, none cross sectors, all have RR names/modes' % len(iso.tree))
 for need in ('/boot/vmlinuz', '/boot/initrd.img', '/boot/grub/grub.cfg', '/boot/grub/fonts/unicode.pf2', '/boot/grub/efi.img',
              '/boot/grub/x86_64-efi/normal.mod',
-             '/EFI/BOOT/BOOTX64.EFI', '/ouatos/rootfs.txz', '/ouatos/os_release', '/ouatos/rootfsinfo.json', '/ouatos/README.txt'):
+             '/EFI/BOOT/BOOTX64.EFI', '/ouatos/rootfs.tzst', '/ouatos/os_release', '/ouatos/rootfsinfo.json', '/ouatos/README.txt'):
     check(need in iso.tree, 'has %s (lowercase RR name)' % need)
 iso.check_overlaps(); check(True, 'no overlapping extents; everything inside the volume')
 check(iso.check_path_tables() == len(iso.dirs), 'L and M path tables match the %d directories' % len(iso.dirs))
 # payload integrity
 h = hashlib.sha256(open(TAR, 'rb').read()).hexdigest()
-check(iso.sha('/ouatos/rootfs.txz') == h, 'rootfs.tar.xz on the ISO is byte-identical to the input (sha256 %s...)' % h[:12])
+check(iso.sha('/ouatos/rootfs.tzst') == h, 'rootfs.tar.zst on the ISO is byte-identical to the input (sha256 %s...)' % h[:12])
 info = json.loads(iso.file_bytes('/ouatos/rootfsinfo.json'))
 osr = iso.file_bytes('/ouatos/os_release').decode()
 info_osr = info['os_release']
@@ -50,5 +50,16 @@ import gzip, re
 cp = gzip.decompress(ir); check(cp[:6] == b'070701' and b'TRAILER!!!' in cp[-400:], 'initrd.img decompresses to a newc cpio archive (%.0f MiB) ending in TRAILER' % (len(cp) / 2**20))
 names = re.findall(rb'\x00?((?:[\w./+-]+)\x00)', cp[:2000000])
 check(b'init\x00' in cp[:3000] or b'init\x00' in cp[:200000], 'cpio contains /init')
+# network firmware bundle (absent when the ISO was built with --no-firmware)
+if '/ouatos/firmware/firmware.json' in iso.tree:
+    fw = json.loads(iso.file_bytes('/ouatos/firmware/firmware.json'))
+    check(fw.get('version') == 1 and fw['packages'], 'firmware.json lists %d packages: %s' % (len(fw['packages']), ', '.join(p['name'] for p in fw['packages'])))
+    for p in fw['packages']:
+        path = '/ouatos/firmware/' + p['file']
+        check(path in iso.tree and iso.sha(path) == p['sha256'] and iso.tree[path]['size'] == p['size'], '%s is on the ISO and matches its sha256 (%s)' % (path, p['name']))
+        check(bool(p['patterns']) and all(x.startswith(('pci:v', 'usb:v', 'sdio:c')) for x in p['patterns']), '%s: %d device patterns, all single-device' % (p['name'], len(p['patterns'])))
+        check('/ouatos/licenses/%s.txt' % p['name'] in iso.tree, '%s: its copyright file is in ouatos/licenses' % p['name'])
+else:
+    print('  SKIP  no network firmware on this ISO')
 print('\nRESULT:', 'ALL ISO STRUCTURE TESTS PASSED' if all(res) else 'FAILURES: %d' % res.count(False))
 sys.exit(0 if all(res) else 1)

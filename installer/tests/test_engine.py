@@ -20,7 +20,7 @@ import gptcheck
 from engine import sh
 
 MIDS = []
-TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.xz')
+TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.zst')
 MEDIA = '/tmp/fakemedia'
 IMG = '/tmp/testdisk.img'
 TGT = '/tmp/tgt'
@@ -49,7 +49,7 @@ class LoopScanner:
 
 def setup_media():
     os.makedirs(MEDIA + '/ouatos', exist_ok=True)
-    dst = MEDIA + '/ouatos/rootfs.txz'
+    dst = MEDIA + '/ouatos/rootfs.tzst'
     if not os.path.exists(dst):
         os.symlink(TAR, dst)
     if not os.path.exists(MEDIA + '/ouatos/rootfsinfo.json'):
@@ -72,7 +72,11 @@ def run_install(swap):
     if iso:
         import media as _m
         print('  (reading the payload straight from the ISO image %s, no mount)' % iso)
-    env = engine.Env(media=_m.RawMedia(iso) if iso else MEDIA, target=TGT, scanner=scanner, mke2fs=[mk] if mk else None)
+    # OUATOS_TEST_NIC_MODALIAS pretends that this adapter is in the machine (e.g. pci:v000010ECd00008168sv00000000sd00000000bc02sc00i00);
+    # without it no adapter is found, so the network firmware step must do nothing.
+    nic = os.environ.get('OUATOS_TEST_NIC_MODALIAS')
+    env = engine.Env(media=_m.RawMedia(iso) if iso else MEDIA, target=TGT, scanner=scanner, mke2fs=[mk] if mk else None,
+                     modaliases=(lambda: {nic}) if nic else (lambda: set()))
     cfg = engine.Config(disk, 'ouatos', 'alice', 'Alice Example', 'Pa55:w0rd!', swap_bytes=swap, root_password='R00t:Pass!')
     events = []
     last = [None]
@@ -92,9 +96,8 @@ def run_install(swap):
 
 def archive_attrs(paths):
     """(uid, gid, mode) of the given paths as the OS image archive itself records them."""
-    import lzma
     want, found = {p.strip('/') for p in paths}, {}
-    with lzma.open(TAR, 'rb') as decoded, tarfile.open(fileobj=decoded, mode='r|') as tf:
+    with engine.ZstdFile(TAR) as decoded, tarfile.open(fileobj=decoded, mode='r|') as tf:
         for m in tf:
             n = m.name[2:] if m.name.startswith('./') else m.name
             if n.rstrip('/') in want:
@@ -184,6 +187,17 @@ def verify(inst, disk, scanner, disk_dev):
             check((now_.st_uid, now_.st_gid, stat.S_IMODE(now_.st_mode)) == (u_, g_, m_),
                   '/%s keeps the archive owner and mode (%d:%d %04o)' % (rel_, u_, g_, m_))
         check(all(os.path.isdir(VER + d_) for d_ in ('/dev', '/proc', '/sys', '/run', '/tmp', '/boot/efi')), 'the directories the installer needs came with the image (dev proc sys run tmp boot/efi)')
+        pkg = os.environ.get('OUATOS_TEST_NIC_PACKAGE')
+        status = rd('var/lib/dpkg/status')
+        if os.environ.get('OUATOS_TEST_NIC_MODALIAS') and pkg:
+            check(re.search(r'(?ms)^Package: %s\n(?:(?!^Package:).)*?^Status: install ok installed' % re.escape(pkg), status) is not None,
+                  'network firmware %s was installed by dpkg for the pretend adapter' % pkg)
+            check(not [f for f in os.listdir(VER + '/tmp') if f.startswith('ouatos-fw-')], 'the staged firmware .deb files were removed from /tmp')
+        drv = os.environ.get('OUATOS_TEST_NIC_DRIVER')
+        if os.environ.get('OUATOS_TEST_NIC_MODALIAS') and drv:
+            mod_cfg = VER + '/etc/modules-load.d/ouatos-network.conf'
+            check(os.path.isfile(mod_cfg) and drv in open(mod_cfg).read().splitlines(),
+                  'network driver %s was added to /etc/modules-load.d/ouatos-network.conf' % drv)
         expect = os.environ.get('OUATOS_TEST_EXPECT_FILE')
         if expect:
             check(os.path.exists(VER + expect), 'installed system contains %s (proves THIS rootfs was installed)' % expect)

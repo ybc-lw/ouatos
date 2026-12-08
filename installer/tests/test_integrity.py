@@ -1,6 +1,5 @@
 """Synthetic media and failure-cleanup regressions; no real disks or mounts."""
 import io
-import lzma
 import os
 from pathlib import Path
 import subprocess
@@ -30,9 +29,9 @@ class IntegrityTests(unittest.TestCase):
                 entry = tarfile.TarInfo(name); entry.size = len(data)
                 tf.addfile(entry, io.BytesIO(data))
         data = raw.getvalue()
-        encoded = lzma.compress(data[:3072]) + lzma.compress(data[3072:])
+        encoded = engine.zstd_compress(data[:3072]) + engine.zstd_compress(data[3072:])
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td); archive = root/'multi.tar.xz'; archive.write_bytes(encoded)
+            root = Path(td); archive = root/'multi.tar.zst'; archive.write_bytes(encoded)
             info = rootfs_info.make_rootfs_info(archive)
             self.assertEqual(info['installed_bytes'], sum(len(d) for _, d in files))
             source = Mock(); source.payload_size.return_value = len(encoded)
@@ -45,7 +44,7 @@ class IntegrityTests(unittest.TestCase):
             for name, contents in files:
                 self.assertEqual((root/'target'/name).read_bytes(), contents)
             archive.write_bytes(encoded[:-8])
-            with self.assertRaises((EOFError, lzma.LZMAError)):
+            with self.assertRaises((EOFError, engine.ZstdError)):
                 rootfs_info.make_rootfs_info(archive)
 
     def test_malformed_iso_records(self):

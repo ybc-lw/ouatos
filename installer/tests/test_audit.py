@@ -1,6 +1,5 @@
 """Regression tests for disk safety, media failures and build metadata."""
 import io
-import lzma
 import os
 from pathlib import Path
 import sys
@@ -40,7 +39,7 @@ class AuditTests(unittest.TestCase):
     def test_extraction_signal_and_truncation_fail(self):
         for truncated in (False, True):
             with self.subTest(truncated=truncated), tempfile.TemporaryDirectory() as target:
-                data = lzma.compress(b'payload')
+                data = engine.zstd_compress(b'payload')
                 if truncated: data = data[:-8]
                 src = Mock()
                 src.open_payload.side_effect = lambda: io.BytesIO(data)
@@ -74,11 +73,13 @@ class AuditTests(unittest.TestCase):
 
     def test_large_os_release(self):
         with tempfile.TemporaryDirectory() as td:
-            archive = Path(td)/'rootfs.tar.xz'
-            with tarfile.open(archive,'w:xz') as tf:
+            archive = Path(td)/'rootfs.tar.zst'
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode='w') as tf:
                 data = b'NAME=ouatos\n#' + b'x'*512
                 entry = tarfile.TarInfo('usr/lib/os-release'); entry.size=len(data)
                 tf.addfile(entry,io.BytesIO(data))
+            archive.write_bytes(engine.zstd_compress(raw.getvalue()))
             self.assertEqual(rootfs_info.make_rootfs_info(archive)['os_release']['NAME'], 'ouatos')
 
     def test_initrd_modules_from_compressed_archive(self):

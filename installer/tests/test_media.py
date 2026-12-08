@@ -20,8 +20,8 @@ def run(path, tag):
     m = media.RawMedia(path)
     check(m.exists() and m.payload_size() == os.path.getsize(TAR), '[%s] payload located, %d bytes' % (tag, m.payload_size()))
     with m.open_payload() as f:
-        first = f.read(6); check(first == b'\xfd7zXZ\x00', '[%s] payload starts with the xz magic' % tag)
-        f.read(1000); check(f.tell() == 1006, '[%s] ExtentReader.tell() is relative' % tag)
+        first = f.read(4); check(first == b'\x28\xb5\x2f\xfd', '[%s] payload starts with the zstd magic' % tag)
+        f.read(1000); check(f.tell() == 1004, '[%s] ExtentReader.tell() is relative' % tag)
     with m.open_payload() as f:
         check(sha(f, m.payload_size()) == want, '[%s] payload read raw is byte-identical to the input (sha256 %s...)' % (tag, want[:12]))
     info = engine.load_media_info(m)

@@ -25,7 +25,7 @@ def run_build(opts: Options, steps: list[Step], selected: list[Step] | None, res
     order = [step.name for step in steps]
 
     if targeted:
-        if any(step.name == "debootstrap" for step in todo):
+        if any(step.name == "mmdebstrap" for step in todo):
             # Bootstrapping wipes rootfs, so nothing recorded before it is valid any more.
             progress.reset(opts.as_dict())
         elif not (ROOTFS / "usr").is_dir():
@@ -38,7 +38,7 @@ def run_build(opts: Options, steps: list[Step], selected: list[Step] | None, res
         progress.reset(opts.as_dict())
     elif progress.completed and progress.options != opts.as_dict():
         raise BuildError("saved progress was made with different options; use --reset to start over")
-    elif progress.completed and "debootstrap" in progress.completed and not (ROOTFS / "usr").is_dir():
+    elif progress.completed and "mmdebstrap" in progress.completed and not (ROOTFS / "usr").is_dir():
         log("progress file does not match the rootfs on disk; starting over")
         progress.reset(opts.as_dict())
     elif not progress.completed:
