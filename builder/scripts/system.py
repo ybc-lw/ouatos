@@ -9,11 +9,14 @@ from core.model import BuildError, Options, Script, Step
 from core.preflight import require_dir
 from core.process import chroot_run, run
 
-# Debian 13 (trixie), latest archive: main, updates, security. mmdebstrap takes these as its sources.
+# Debian 13 (trixie), latest archive: main, updates, security, backports. mmdebstrap takes these as its sources.
+# backports is NotAutomatic (apt priority 100): nothing comes from it unless packages.txt pins a version that only
+# exists there (the 7.3.* kernel) or a dependency of such a package needs it.
 SOURCES = (
     f"deb http://deb.debian.org/debian {SUITE} main non-free-firmware",
     f"deb http://deb.debian.org/debian {SUITE}-updates main non-free-firmware",
     f"deb http://deb.debian.org/debian-security {SUITE}-security main non-free-firmware",
+    f"deb http://deb.debian.org/debian {SUITE}-backports main non-free-firmware",
 )
 
 NETWORK_CHECK_HOST = "deb.debian.org"
@@ -44,8 +47,11 @@ def step_mmdebstrap(opts: Options) -> None:
         ])
     except BuildError:
         if any(version for _, version in packages):
-            log("hint: pinned versions in packages.txt may no longer exist in the latest archive; "
-                "remove the version from packages.txt to install the latest version",
+            log("hint: read the apt error above first. Typical causes: a pinned version no longer exists "
+                "(linux-image-amd64 7.3.*: trixie-backports may have moved to a newer kernel series; check "
+                "'apt-cache madison linux-image-amd64'), or an unpinned package listed in packages.txt "
+                "(e.g. linux-base) is held at its trixie version while the backports kernel needs a newer one: "
+                "remove that line so apt takes it as a dependency",
                 err=True)
         raise
 

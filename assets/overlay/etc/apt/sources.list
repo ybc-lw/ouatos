@@ -1,3 +1,4 @@
 deb http://deb.debian.org/debian trixie main non-free-firmware
 deb http://deb.debian.org/debian trixie-updates main non-free-firmware
 deb http://deb.debian.org/debian-security trixie-security main non-free-firmware
+deb http://deb.debian.org/debian trixie-backports main non-free-firmware

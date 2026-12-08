@@ -28,7 +28,7 @@ that is `slim`, `verify` and `finalize`), which is what you want after anything 
 
 ## What the build does
 * **`system`**
-  * `mmdebstrap` – Debian 13 `amd64` from the **latest** Debian archive (`deb.debian.org`: main, updates, security; components `main non-free-firmware`), with `--variant=custom`: it installs
+  * `mmdebstrap` – Debian 13 `amd64` from the **latest** Debian archive (`deb.debian.org`: main, updates, security, **backports**; components `main non-free-firmware`), with `--variant=custom`: it installs
     exactly the packages of `builder/lists/packages.txt` (plus their dependencies), nothing else, without recommends. There
     is no separate apt step afterwards.
   * `copy-etc` – `assets/overlay/etc` into `rootfs/etc`, except `systemd`.
@@ -62,7 +62,10 @@ run, also after an error or Ctrl-C.
 Checked before anything is changed, so a missing input fails in seconds. A plain run checks the inputs of all steps; when
 you name scripts or steps, only theirs are checked.
 * `builder/lists/packages.txt` – apt packages, one per line, optionally followed by a version to pin (whitespace or TAB, the
-  `dpkg-query -W` format). `#` starts a comment. Unpinned packages come in the version the
+  `dpkg-query -W` format). The version may contain `*` (apt version glob): `linux-image-amd64  7.3.*` installs the newest 7.3.x kernel
+  that the archive has (it only exists in `trixie-backports`; its exact-version dependency `linux-image-7.3.X+deb13-amd64` comes with it, so that
+  image package is deliberately not listed; `linux-base` is not listed either, because the kernel needs the newer backports version of it and apt only picks that as a dependency). If backports has moved on to a newer series, 7.3.* no longer exists and the build fails with
+  `Version '7.3.*' ... was not found`. `#` starts a comment. Unpinned packages come in the version the
   latest archive has; a pinned version must still exist there. git, git-lfs, node, pnpm and llama.cpp are deliberately not in this list: they are not
   managed by dpkg and arrive through `assets/overlay/usr` (`copy-usr`), which `git-lfs-install` and `check-versions` rely on.
 * `PIP_PACKAGES` in `builder/core/config.py` – the pip packages installed from PyPI, as a Python list of strings. They are

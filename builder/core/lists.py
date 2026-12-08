@@ -7,7 +7,8 @@ from pathlib import Path
 from core.model import BuildError
 
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.\-]*(?::[a-z0-9\-]+)?")
-_VERSION_RE = re.compile(r"[0-9A-Za-z.+~:\-]+")
+# A version may end in or contain * (apt version glob, e.g. 7.3.*): apt picks the highest matching version.
+_VERSION_RE = re.compile(r"[0-9A-Za-z.+~:*\-]+")
 
 
 def read_package_list(path: Path) -> list[tuple[str, str | None]]:
