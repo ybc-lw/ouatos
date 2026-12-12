@@ -9,13 +9,13 @@ isofs driver, Rock Ridge, blkid or udev. If the medium cannot be found, /init pr
 
 ## Building
 
-```
+```bash
 sudo python3 build_iso.py rootfs.tar.zst [OUTPUT.iso] [--work DIR]
 ```
 
 Without `OUTPUT.iso` the file is written to the current directory as
 
-```
+```bash
 ouatos-<VERSION_ID>-installer-amd64.iso
 ```
 
@@ -38,7 +38,7 @@ directories (the build host's own apt configuration is never touched; the signat
 firmware-bnx2 firmware-bnx2x firmware-qlogic firmware-netronome firmware-misc-nonfree` (`DEFAULT_PACKAGES`; change with
 `--firmware-pkgs`). A missing package stops the build; a package that no network driver of the image's kernel uses is left out.
 
-```
+```bash
 sudo python3 build_iso.py rootfs.tar.zst                          # download from deb.debian.org
 sudo python3 build_iso.py rootfs.tar.zst --firmware-suite trixie --firmware-mirror http://mirror.example/debian
 sudo python3 build_iso.py rootfs.tar.zst --firmware-dir ./debs    # use .deb files you fetched yourself (offline build)

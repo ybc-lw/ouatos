@@ -5,7 +5,11 @@ all: build
 
 build:
 	sudo python3 builder/build.py
-	time sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs . || sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .
+	if command -v time >/dev/null 2>&1; then \
+		time sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .; \
+	else \
+		sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .; \
+	fi
 	sudo python3 installer/build_iso.py rootfs.tar.zst
 
 clean:

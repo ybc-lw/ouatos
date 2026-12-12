@@ -267,3 +267,4 @@ SCRIPT = Script(
         Step("strip-binaries", "strip debug symbols from all ELF executables and libraries", step_strip_binaries),
     ],
 )
+

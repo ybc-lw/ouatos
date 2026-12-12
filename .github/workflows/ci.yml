@@ -76,7 +76,7 @@ jobs:
           if grep -q "^$PWD/rootfs" <<< "$mounts"; then
             echo "::error::rootfs still has mounts below it"; exit 1
           fi
-          sudo tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | zstd -T0 > rootfs.tar.zst
+          sudo tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | zstd -19 -T0 > rootfs.tar.zst
           ls -lh rootfs.tar.zst
           sudo rm -rf rootfs
           df -h /

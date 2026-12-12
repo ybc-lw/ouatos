@@ -18,7 +18,7 @@ The current system image includes the following software and components:
 - **OpenSSH Server**
 - **OpenSSL**
 - **Python 3 and pip**
-  - PyTorch (CPU inference only)
+  - PyTorch
   - Accelerate
   - bitsandbytes
   - GGUF
@@ -27,6 +27,8 @@ The current system image includes the following software and components:
   - Safetensors
   - Transformers
   - Tokenizers
+
+These builds may exclude GPU-specific libraries, such as CUDA and ROCm components.
 
 ## Build
 

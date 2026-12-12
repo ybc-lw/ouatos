@@ -10,7 +10,7 @@ The result is the `rootfs/` directory. The build does not create an archive (see
 
 ## Building
 
-```
+```bash
 sudo python3 builder/build.py                  # whole build; after an interruption run it again and it resumes
 python3 builder/build.py --list                # scripts and steps, [x] = recorded as done (no root needed)
 sudo python3 builder/build.py slim verify finalize    # only these scripts
@@ -100,11 +100,11 @@ To add a step: write `def step_xxx(opts)` in the fitting script, add a `Step(...
 `check=` function if it needs input files. Step and script names must be unique (checked at start-up).
 
 ## Packaging
-The build leaves `rootfs/` as a directory. The installer ISO's README asks for the image as `rootfs.tar.xz`, made so that
+The build leaves `rootfs/` as a directory. The installer ISO's README asks for the image as `rootfs.tar.zst`, made so that
 owners, modes and xattrs survive:
 
-```
-tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | xz -T0 > rootfs.tar.xz
+```bash
+sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .
 ```
 
 ## Known limits
