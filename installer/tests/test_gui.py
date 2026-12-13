@@ -188,6 +188,9 @@ def run(w_px, h_px, tag):
     click_id(wiz, 'pw2'); key(wiz, 'enter'); wiz.frame()          # Enter in the last field = Next
     check(wiz.page == 'review', 'valid account -> review page (err=%r)' % wiz.err)
     shot(wiz, tag + '_7_review')
+    check(wiz.skip_fw is False and ('nofw' in [w[0] for w in wiz.ui.prev]), 'review: non-free firmware option present and unchecked by default')
+    click_id(wiz, 'nofw'); wiz.frame()
+    check(wiz.skip_fw is True, 'review: clicking the firmware option checks it')
     click_id(wiz, 'install'); wiz.frame()
     check(wiz.page == 'install', 'Install now starts the installation')
     time.sleep(0.12); wiz.tick(); shot(wiz, tag + '_8_install')
@@ -202,6 +205,7 @@ def run(w_px, h_px, tag):
     check((cfg.hostname, cfg.username, cfg.password, cfg.disk.name) == ('mypc', 'alice', 'hunter22', 'sda'),
           'config handed to installer: host=%s user=%s disk=%s swap=%s' % (cfg.hostname, cfg.username, cfg.disk.name, engine.fmt_size(cfg.swap_bytes)))
     check(cfg.swap_bytes > 0, 'swap size included')
+    check(cfg.skip_nonfree_firmware is True, 'checked firmware option handed to the installer')
     click_id(wiz, 'reboot')
     check(powered == ['reboot'], 'Restart button calls reboot')
     # failure path

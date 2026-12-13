@@ -29,6 +29,7 @@ class Wizard:
         self.page = 'welcome'
         self.disks, self.sel, self.scroll = [], None, 0
         self.swap_on = False
+        self.skip_fw = False                                    # Review: do not install non-free firmware (default off)
         self.host = fbgui.Field(default_hostname(self.osr))
         self.full, self.user = fbgui.Field(''), fbgui.Field('')
         self.pw, self.pw2 = fbgui.Field(''), fbgui.Field('')
@@ -151,6 +152,8 @@ class Wizard:
                 self.swap_on = not self.swap_on
         elif wid == 'showpw':
             self.show_pw = not self.show_pw
+        elif wid == 'nofw':
+            self.skip_fw = not self.skip_fw
         elif wid.startswith('disk:'):
             name = wid[5:]
             d = next((x for x in self.disks if x.name == name), None)
@@ -164,7 +167,7 @@ class Wizard:
     def start_install(self):
         d = self.selected_disk()
         cfg = Config(d, self.host.text.strip(), self.user.text, self.full.text, self.pw.text, self.swap_bytes(),
-                     root_password=self.rpw.text)
+                     root_password=self.rpw.text, skip_nonfree_firmware=self.skip_fw)
         self.prog = dict(step=0, frac=0.0, msg='Starting…', done=False, error=None)
         self.page = 'install'
         self.ui.focus = None
@@ -538,6 +541,8 @@ class Wizard:
                 ui.text(x + S(170), yy + i * ui.lineh('bodyb'), ln, 'bodyb', g.TEXT, g.CARD)
             yy += rh
         y += card_h + S(18)
+        ui.checkbox('nofw', x, y, 'Do not install non-free firmware (not recommended)', self.skip_fw)
+        y += S(40)
         ui.paragraph(x, y, '⚠  Installing erases everything on %s. This cannot be undone.' % d.path, w, 'bodyb', g.DANGER, g.BG)
         self.nav(x, w, 'Install now', kind='danger', next_id='install')
 
@@ -667,7 +672,15 @@ class TextFrontend:
             if not e:
                 break
             print(e)
-        print('\nThis will ERASE %s (%s) and install %s.' % (disk.path, disk.size_text(), name))
+        # same choice as the Review page's checkbox: off by default, asked before the erase warning
+        while True:
+            answer = self.ask('Do not install non-free firmware (not recommended)? (y/n)', 'n').lower()
+            if answer in ('y', 'yes', 'n', 'no'):
+                break
+            print('Please answer y or n.')
+        skip_fw = answer in ('y', 'yes')
+        print('\nNon-free firmware: %s' % ('will not be installed' if skip_fw else 'will be installed where a network adapter needs it'))
+        print('This will ERASE %s (%s) and install %s.' % (disk.path, disk.size_text(), name))
         if self.ask('Type YES to continue').strip() != 'YES':
             print('Installation not confirmed. Returning to installation options.')
             return None
@@ -679,7 +692,8 @@ class TextFrontend:
                 last[0] = key
                 print('[%d/%d] %s - %s' % (step + 1, len(engine.STEPS), engine.STEPS[step][0], msg), flush=True)
         try:
-            engine.Installer(Config(disk, host, user, full, pw, swap, root_password=rpw), self.env, cb).run()
+            engine.Installer(Config(disk, host, user, full, pw, swap, root_password=rpw,
+                                       skip_nonfree_firmware=skip_fw), self.env, cb).run()
         except InstallError as e:
             print('\nInstallation failed: %s\n%s\n(log: %s)' % (e, getattr(e, 'detail', ''), engine.LOG_FILE))
             return 2

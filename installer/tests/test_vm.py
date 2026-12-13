@@ -189,6 +189,7 @@ def drive_install(con, scale=1):
         (r"Your name \(optional\): ", "\n"),
         (r"Password: ", USER_PW + "\n"),
         (r"Confirm password: ", USER_PW + "\n"),
+        (r"Do not install non-free firmware \(not recommended\)\? \(y/n\) \[n\]: ", "\n"),
         (r"Type YES to continue: ", "YES\n"),
     ]:
         con.expect(prompt, 60 * scale)

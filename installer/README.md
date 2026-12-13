@@ -25,7 +25,7 @@ reads the build host's file; `/usr/lib/os-release` is used only if `/etc/os-rele
 `VERSION_ID` become `_`; the name always starts with lowercase `ouatos`. The name is decided right after the image is
 unpacked, so a missing `VERSION_ID` fails the build before the ISO is assembled, not at the end.
 
-Needs root, zstd, Pillow, mke2fs and `lsinitramfs` from initramfs-tools-core. Network firmware (below) also needs `apt-get`,
+Needs root, zstd, Pillow, the DejaVu fonts (`fonts-dejavu-core` on Debian/Ubuntu; the installer's font atlas is rendered from them), mke2fs and `lsinitramfs` from initramfs-tools-core. Network firmware (below) also needs `apt-get`,
 `debian-archive-keyring` (the image's own copy is used if it has one) and network access to a Debian mirror.
 
 ### Network adapter firmware
@@ -81,8 +81,9 @@ Welcome → Disk → Partitions → Computer name (default `ouatos`) → Root pa
   characters and converted back to a number. If the firmware has no usable SMBIOS data, or more than 1024 CPUs, the
   option is left out and the kernel detects the CPUs itself. `grub_cpu_probe(threads=False)` counts physical cores
   instead of logical CPUs (not the default: with SMT, `possible_cpus` below the logical CPU count leaves CPUs offline).
-* **Network firmware, installed only for adapters that are really there.** In *Configuring the system* (after the accounts
-  exist) the installer reads the modalias of every device the kernel found (`/sys/devices/**/modalias`; no driver has to be
+* **Network firmware, installed only for adapters that are really there.** On the Review page there is a checkbox "Do not install
+  non-free firmware (not recommended)" (off by default; the text mode asks the same question, default n, before the erase confirmation); when it is checked the whole step below is skipped and the log says so.
+  In *Configuring the system* (after the accounts exist) the installer reads the modalias of every device the kernel found (`/sys/devices/**/modalias`; no driver has to be
   loaded) and matches them against `firmware.json`. Every package with a matching adapter is copied from the medium to
   `/tmp/ouatos-fw-*.deb` of the new system (size and sha256 checked), installed there with one `dpkg -i`, and the files are
   removed. Two adapters of different makers install two packages; no matching adapter, no bundle on the medium, a package

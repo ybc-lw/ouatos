@@ -731,10 +731,12 @@ class Chroot:
 # the installation
 # ---------------------------------------------------------------------------
 class Config:
-    def __init__(self, disk, hostname, username, fullname, password, swap_bytes=0, root_password=None):
+    def __init__(self, disk, hostname, username, fullname, password, swap_bytes=0, root_password=None,
+                 skip_nonfree_firmware=False):
         self.disk, self.hostname, self.username = disk, hostname, username
         self.fullname, self.password, self.swap_bytes = fullname, password, swap_bytes
         self.root_password = root_password          # None = leave the root account locked
+        self.skip_nonfree_firmware = skip_nonfree_firmware  # True = do not install the bundled non-free firmware
 
 
 STEPS = [
@@ -1070,7 +1072,10 @@ class Installer:
                 r = self.ch.run(cmd, check=False)
                 if r.returncode != 0:
                     log('WARNING: %s exited with status %d' % (' '.join(cmd), r.returncode))
-        self.install_network_firmware()
+        if cfg.skip_nonfree_firmware:
+            log('network firmware: skipped (the user chose not to install non-free firmware)')
+        else:
+            self.install_network_firmware()
         self.progress(3, 1.0, 'User "%s" created' % cfg.username)
 
     # -------------------------------------------------------------- network firmware

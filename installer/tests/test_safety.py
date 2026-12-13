@@ -65,7 +65,7 @@ class SafetyTests(unittest.TestCase):
         frontend = installer.TextFrontend(SimpleNamespace(media=None),
             dict(os_release={}, system_users=['root'], system_groups=['audio']))
         # Reject zero, negative, too-large and nonnumeric selections before choosing disk 1.
-        frontend.ask = Mock(side_effect=['0', '-1', '3', 'bad', '1', 'host', 'audio', 'alice', '', 'YES'])
+        frontend.ask = Mock(side_effect=['0', '-1', '3', 'bad', '1', 'host', 'audio', 'alice', '', 'n', 'YES'])
         with patch.object(installer, 'list_disks', return_value=disks), \
              patch('getpass.getpass', return_value='secret'), \
              patch.object(engine, 'Installer') as job, contextlib.redirect_stdout(io.StringIO()):

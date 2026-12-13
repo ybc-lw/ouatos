@@ -7,22 +7,49 @@ Fonts: DejaVu Sans / Sans Bold / Sans Mono (free licence, see LICENSE-DejaVu.txt
 import json
 import os
 import struct
+import subprocess
 import sys
 import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 
-FONT_DIR = '/usr/share/fonts/truetype/dejavu/'
 FILES = {'sr': 'DejaVuSans.ttf', 'sb': 'DejaVuSans-Bold.ttf', 'mr': 'DejaVuSansMono.ttf'}
+# Where distributions put the DejaVu files (Debian/Ubuntu, Fedora, Arch, openSUSE, ...)
+FONT_DIRS = ['/usr/share/fonts/truetype/dejavu', '/usr/share/fonts/dejavu', '/usr/share/fonts/dejavu-sans-fonts',
+             '/usr/share/fonts/dejavu-sans-mono-fonts', '/usr/share/fonts/TTF', '/usr/share/fonts/truetype']
+INSTALL_HINT = ('the DejaVu fonts are needed to render the installer font: install fonts-dejavu-core (Debian/Ubuntu), '
+                'dejavu-sans-fonts and dejavu-sans-mono-fonts (Fedora), or ttf-dejavu (Arch)')
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'installer'))
 from fontspec import NAMED, SCALES, CHARS
+
+
+FAMILY = {'DejaVuSans.ttf': 'DejaVu Sans:style=Book', 'DejaVuSans-Bold.ttf': 'DejaVu Sans:style=Bold',
+          'DejaVuSansMono.ttf': 'DejaVu Sans Mono:style=Book'}
+
+
+def find_font(name):
+    """Full path of the DejaVu file `name` (e.g. DejaVuSans.ttf). Only that exact file name is accepted, so a
+    look-alike font can never be used silently: the glyph atlas must come from DejaVu."""
+    for d in FONT_DIRS:
+        p = os.path.join(d, name)
+        if os.path.isfile(p):
+            return p
+    try:                                               # elsewhere, if fontconfig knows the file
+        p = subprocess.run(['fc-match', '-f', '%{file}', FAMILY[name]], capture_output=True, text=True,
+                           check=False).stdout.strip()
+        if os.path.basename(p) == name and os.path.isfile(p):
+            return p
+    except (OSError, KeyError):                        # fontconfig not installed
+        pass
+    raise SystemExit('font %s not found in %s; %s' % (name, ', '.join(FONT_DIRS), INSTALL_HINT))
 
 
 def main(out):
     wanted = sorted({(kind, round(base * s)) for kind, base in NAMED.values() for s in SCALES})
     header, blob = {}, bytearray()
+    paths = {kind: find_font(FILES[kind]) for kind in sorted({k for k, _ in wanted})}
     for kind, px in wanted:
-        font = ImageFont.truetype(FONT_DIR + FILES[kind], px)
+        font = ImageFont.truetype(paths[kind], px)
         asc, desc = font.getmetrics()
         glyphs = {}
         for ch in CHARS:
