@@ -42,18 +42,22 @@ This automatically builds the root filesystem (`rootfs`) using `builder/build.py
 
 Prebuilt installation images are available on [GitHub Releases](https://github.com/ybc-lw/ouatos/releases).
 
-## Proprietary Software
+## Overhead
 
-ouatos may include non-free firmware, depending on whether you use hardware that requires such firmware.
+When idle, the operating system may use approximately **190 MiB of RAM** and **1.3 GiB of disk space**, although actual memory usage can vary depending on the hardware configuration and other system-specific factors.
 
 ## Installer
 
 ![Installer Screenshot](assets/images/installer.png)
 
-## Supported Architecture
+## Requirements
 
 - AMD64
-- UEFI
+- UEFI boot
+
+## Proprietary Software
+
+ouatos may include non-free firmware, depending on whether you use hardware that requires such firmware.
 
 ## License
 

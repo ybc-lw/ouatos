@@ -1,5 +1,6 @@
 adduser
 apt
+avahi-daemon
 base-files
 base-passwd
 bash
