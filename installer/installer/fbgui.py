@@ -801,6 +801,18 @@ class UI:
             self.scr.text(x + w - rw - self.S(16), y + (h - tf.height) // 2, right, tf, TEXT if enabled else MUTED, fill)
         self.reg(wid, (x, y, w, h), 'option', enabled)
 
+    def chip(self, wid, x, y, w, h, label, selected, enabled=True, bg=CARD):
+        """A compact choice button (one of several in a row/grid); activates like an option."""
+        focused, hover = self.focus == wid and enabled, self.hover == wid and enabled
+        fill = ACCENT if selected else (CARD_HI if hover else FIELD)
+        edge = WHITE if focused else (ACCENT_HI if selected else BORDER)
+        self.scr.frame(x, y, w, h, self.S(8), fill, edge, bg, t=max(1, self.S(1)) + (1 if focused else 0))
+        f = self.font('bodyb' if selected else 'body')
+        label = self.ellipsize(label, 'bodyb' if selected else 'body', w - self.S(10))
+        fg = WHITE if selected else (TEXT if enabled else mix(MUTED, fill, 0.45))
+        self.scr.text(x + (w - f.width(label)) // 2, y + (h - f.height) // 2, label, f, fg, fill)
+        self.reg(wid, (x, y, w, h), 'option', enabled)
+
     def progress(self, x, y, w, h, frac, color=ACCENT, bg=BG):
         self.scr.rrect(x, y, w, h, h // 2, BORDER, bg)
         self.scr.rrect(x + 1, y + 1, w - 2, h - 2, (h - 2) // 2, FIELD, BORDER, overlay=True)

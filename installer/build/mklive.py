@@ -5,6 +5,7 @@ the kernel modules the shipped initrd already considers necessary for booting on
 the installer, and a private copy of mke2fs (the OS ships no e2fsprogs).
 """
 import gzip
+import filecmp
 import os
 import re
 import shutil
@@ -25,7 +26,27 @@ PY_IGNORE = shutil.ignore_patterns('test', 'tests', 'idlelib', 'tkinter', 'turtl
 
 EXTRA_MODULES = ['evdev', 'psmouse', 'virtio_input', 'hid-generic', 'usbhid', 'isofs', 'loop', 'sr_mod', 'cdrom',
                  'sd_mod', 'usb-storage', 'uas', 'ext4', 'xhci-pci', 'ehci-pci', 'ohci-pci', 'uhci-hcd', 'nvme',
-                 'virtio_blk', 'virtio_scsi', 'ahci', 'ata_piix', 'mmc_block', 'sdhci-pci', 'hid_multitouch']
+                 'virtio_blk', 'virtio_scsi', 'ahci', 'ata_piix', 'mmc_block', 'sdhci-pci', 'hid_multitouch',
+                 # file systems the partition editor can mount (to resize Btrfs/XFS, to keep an existing EFI partition, to mount
+                 # /home and friends before the accounts are created); dependencies come from modules.dep
+                 'vfat', 'nls_cp437', 'nls_iso8859_1', 'nls_utf8', 'nls_ascii', 'ntfs3', 'exfat', 'btrfs', 'xfs', 'f2fs',
+                 'crc32c_generic', 'libcrc32c', 'xor', 'raid6_pq']
+
+# File-system tools bundled from the build host (the OS image ships none of them).  (name the installer looks for,
+# required, package that provides it).  Optional ones are skipped with a warning; the installer then does not offer that file
+# system (diskmgr.Toolbox.formats() / can_shrink() look the tools up at run time).
+HOST_TOOLS = [
+    ('e2fsck', True, 'e2fsprogs'), ('resize2fs', True, 'e2fsprogs'), ('dumpe2fs', True, 'e2fsprogs'),
+    ('mkfs.btrfs', False, 'btrfs-progs'), ('btrfs', False, 'btrfs-progs'),
+    ('mkfs.xfs', False, 'xfsprogs'), ('xfs_growfs', False, 'xfsprogs'),
+    ('mkntfs', False, 'ntfs-3g'), ('ntfsresize', False, 'ntfs-3g'),
+    ('mkfs.exfat', False, 'exfatprogs'),
+    ('mkfs.f2fs', False, 'f2fs-tools'), ('resize.f2fs', False, 'f2fs-tools'),
+    ('mkfs.fat', False, 'dosfstools'), ('fatresize', False, 'fatresize'),
+]
+HOST_DIRS = ('/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin')
+INSTALLER_FILES = ('engine.py', 'diskmgr.py', 'partui.py', 'fatfs.py', 'fbgui.py', 'fontspec.py', 'installer.py', 'media.py',
+                   'policy.py', 'font.bin')
 
 
 def log(*a):
@@ -296,6 +317,169 @@ done
 SBIN_REBOOT = '#!/bin/sh\nsync\necho 1 > /proc/sys/kernel/sysrq\necho %s > /proc/sysrq-trigger\n'
 
 
+def find_host_tool(name, dirs=HOST_DIRS):
+    for d in dirs:
+        p = os.path.join(d, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return shutil.which(name)
+
+
+class BundleError(Exception):
+    """A host program cannot be bundled completely (a library or the loader is missing...)."""
+
+
+def elf_info(path):
+    """(interpreter path or None, [DT_NEEDED sonames]) of a 64-bit little-endian ELF file.
+
+    Read from the file itself rather than from the text `ldd` prints, so a missing library cannot hide in a line the
+    parser does not understand.  Raises BundleError if the file is not such an ELF."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    if data[:4] != b'\x7fELF' or len(data) < 64:
+        raise BundleError('%s is not an ELF program' % path)
+    if data[4] != 2 or data[5] != 1:
+        raise BundleError('%s is not a 64-bit little-endian ELF (only those are handled)' % path)
+    phoff, = struct.unpack_from('<Q', data, 0x20)
+    phentsize, phnum = struct.unpack_from('<HH', data, 0x36)
+    loads, interp, dynamic = [], None, None
+    for i in range(phnum):
+        p_type, _flags, off, vaddr, _paddr, filesz, _memsz, _align = struct.unpack_from('<IIQQQQQQ', data, phoff + i * phentsize)
+        if p_type == 1:
+            loads.append((vaddr, filesz, off))
+        elif p_type == 3:
+            interp = data[off:off + filesz].split(b'\0', 1)[0].decode()
+        elif p_type == 2:
+            dynamic = (off, filesz)
+    if dynamic is None:
+        return interp, []
+    needed, strtab = [], None
+    for pos in range(dynamic[0], dynamic[0] + dynamic[1], 16):
+        tag, val = struct.unpack_from('<qQ', data, pos)
+        if tag == 0:
+            break
+        if tag == 1:
+            needed.append(val)
+        elif tag == 5:
+            strtab = val
+
+    def file_offset(vaddr):
+        for va, size, off in loads:
+            if va <= vaddr < va + size:
+                return off + (vaddr - va)
+        raise BundleError('%s: dynamic string table is not inside a loadable segment' % path)
+    if needed and strtab is None:
+        raise BundleError('%s: dynamic section has no string table' % path)
+    base = file_offset(strtab) if strtab is not None else 0
+    return interp, [data[base + o:data.index(b'\0', base + o)].decode() for o in needed]
+
+
+def host_library_map(hostpath):
+    """soname -> host path, from `ldd`.  A library ldd could not find raises BundleError (naming it) instead of being skipped."""
+    r = subprocess.run(['ldd', hostpath], capture_output=True, text=True)
+    out, missing = {}, []
+    for line in r.stdout.splitlines():
+        line = line.strip()
+        m = re.match(r'(\S+)\s+=>\s+(.*)$', line)
+        if m:
+            soname, rest = m.group(1), m.group(2)
+            if 'not found' in rest:
+                missing.append(soname)
+                continue
+            p = re.match(r'(/\S+)', rest)
+            if p:
+                out[soname] = p.group(1)
+            continue
+        m = re.match(r'(/\S+)\s+\(0x', line)               # the loader, listed without "=>"
+        if m:
+            out[os.path.basename(m.group(1))] = m.group(1)
+    if missing:
+        raise BundleError('%s needs libraries that are not installed on the build host: %s' % (hostpath, ', '.join(missing)))
+    if r.returncode != 0 and not out:
+        raise BundleError('ldd failed on %s (exit status %d): %s' % (hostpath, r.returncode, (r.stdout + r.stderr).strip()[:200]))
+    return out
+
+
+def resolve_host_tool(hostpath):
+    """Everything needed to run `hostpath` from a private directory: (loader path or None, {name: host path}).
+
+    The libraries come from ldd; the list is then checked against the ELF headers of the program and of every library in
+    the closure, so a library ldd did not report, or that is not a regular file, stops the build."""
+    interp, needed = elf_info(hostpath)
+    if interp is None:
+        if needed:
+            raise BundleError('%s needs %s but names no program interpreter' % (hostpath, ', '.join(needed)))
+        return None, {}                                         # static: nothing else to copy
+    if not os.path.exists(interp):
+        raise BundleError('the program interpreter %s of %s does not exist on the build host' % (interp, hostpath))
+    where = host_library_map(hostpath)
+    loader_name = os.path.basename(interp)
+    libs = {loader_name: os.path.realpath(interp)}
+    todo, seen = list(needed), set()
+    while todo:
+        so = todo.pop()
+        if so in seen or so == loader_name:
+            continue
+        seen.add(so)
+        path = where.get(so)
+        if not path:
+            raise BundleError('%s needs %s, which `ldd` did not report: refusing to guess' % (hostpath, so))
+        real = os.path.realpath(path)
+        if not os.path.isfile(real):
+            raise BundleError('%s (needed by %s) is not a file: %s' % (so, hostpath, path))
+        libs[so] = real
+        todo += elf_info(real)[1]
+    return interp, libs
+
+
+def check_private_dir(hl, root_files):
+    """Every ELF in the private directory must find all its DT_NEEDED files there (the loader included)."""
+    for fn in sorted(set(root_files)):
+        _interp, needed = elf_info(os.path.join(hl, fn))
+        for so in needed:
+            if not os.path.isfile(os.path.join(hl, so)):
+                raise BundleError('%s was bundled but its library %s was not' % (fn, so))
+
+
+def bundle_host_tool(live, name, hostpath, wrapper=None, env=''):
+    """Copy a build-host program and every library it needs into /opt/hostlibs and make /usr/local/sbin/<wrapper> start it
+    with that private loader.  The program keeps the name the installer asks for (not the symlink target's name): some
+    tools are one binary that behaves according to argv[0] (resize.f2fs is fsck.f2fs).
+
+    Everything is resolved and checked before anything is copied; a library that cannot be found, a missing loader or a
+    library conflict raises BundleError (naming it) and leaves the live tree untouched.  Libraries opened at run time with
+    dlopen() cannot be seen this way; tests/test_bundle.py runs every tool from an otherwise empty chroot for those."""
+    hostpath = os.path.realpath(hostpath) if not os.path.isabs(hostpath) else hostpath
+    loader, libs = resolve_host_tool(hostpath)
+    hl = os.path.join(live, 'opt/hostlibs')
+    for so, src in libs.items():                                # a name already bundled must be the same file
+        dst = os.path.join(hl, so)
+        if os.path.exists(dst) and not filecmp.cmp(src, dst, shallow=False):
+            raise BundleError('%s: library %s differs from the one bundled for another tool' % (name, so))
+    if os.path.exists(os.path.join(hl, name)) and not filecmp.cmp(os.path.realpath(hostpath), os.path.join(hl, name), shallow=False):
+        raise BundleError('%s is already bundled as a different program' % name)
+    os.makedirs(hl, exist_ok=True)
+    shutil.copy2(os.path.realpath(hostpath), os.path.join(hl, name))
+    for so, src in libs.items():
+        dst = os.path.join(hl, so)
+        if not os.path.exists(dst):
+            shutil.copy2(src, dst)
+    if loader is not None:
+        lp = os.path.join(hl, os.path.basename(loader))
+        if not os.path.isfile(lp):
+            raise BundleError('the loader %s was not copied for %s' % (os.path.basename(loader), name))
+        os.chmod(lp, os.stat(lp).st_mode | 0o111)               # it is started directly: it must be executable
+        check_private_dir(hl, [name] + list(libs))
+        start = '/opt/hostlibs/%s --library-path /opt/hostlibs /opt/hostlibs/%s' % (os.path.basename(loader), name)
+    else:
+        start = '/opt/hostlibs/%s' % name
+    wrapper = wrapper or name
+    os.makedirs(os.path.join(live, 'usr/local/sbin'), exist_ok=True)
+    path = os.path.join(live, 'usr/local/sbin', wrapper)
+    open(path, 'w').write('#!/bin/sh\n%sexec %s "$@"\n' % (env, start))
+    os.chmod(path, 0o755)
+
+
 def build_live(rootfs, live, kver, installer_dir, hostmke2fs='/usr/sbin/mke2fs'):
     if os.path.exists(live):
         shutil.rmtree(live)
@@ -371,25 +555,38 @@ def build_live(rootfs, live, kver, installer_dir, hostmke2fs='/usr/sbin/mke2fs')
     msize = sum(os.path.getsize(os.path.join(live, mdir, k)) for k in chosen)
     log('%d modules (%.1f MiB)' % (len(chosen), msize / 2**20))
 
-    log('mke2fs (bundled from the build host: the OS image ships no e2fsprogs)')
-    hl = os.path.join(live, 'opt/hostlibs')
-    os.makedirs(hl)
-    shutil.copy2(hostmke2fs, os.path.join(hl, 'mke2fs'))
-    out = subprocess.run(['ldd', hostmke2fs], capture_output=True, text=True).stdout
-    for line in out.splitlines():
-        m = re.search(r'=>\s+(/\S+)', line) or re.match(r'\s*(/\S+)\s+\(0x', line)
-        if m:
-            shutil.copy2(os.path.realpath(m.group(1)), os.path.join(hl, os.path.basename(m.group(1))))
-    shutil.copy2('/etc/mke2fs.conf', os.path.join(hl, 'mke2fs.conf'))
-    wrapper = os.path.join(live, 'usr/local/sbin/mkfs.ext4')
-    open(wrapper, 'w').write('#!/bin/sh\nexport MKE2FS_CONFIG=/opt/hostlibs/mke2fs.conf\n'
-                             'exec /opt/hostlibs/ld-linux-x86-64.so.2 --library-path /opt/hostlibs /opt/hostlibs/mke2fs "$@"\n')
-    os.chmod(wrapper, 0o755)
+    log('file-system tools (bundled from the build host: the OS image ships no e2fsprogs and friends)')
+    try:
+        bundle_host_tool(live, 'mke2fs', hostmke2fs, wrapper='mkfs.ext4', env='export MKE2FS_CONFIG=/opt/hostlibs/mke2fs.conf\n')
+    except BundleError as e:
+        raise SystemExit('cannot bundle mke2fs: %s' % e)
+    shutil.copy2('/etc/mke2fs.conf', os.path.join(live, 'opt/hostlibs/mke2fs.conf'))
+    got, skipped = ['mke2fs'], []
+    for name, required, package in HOST_TOOLS:
+        host = find_host_tool(name)
+        if not host:
+            if required:
+                raise SystemExit('build host lacks %s (package %s), which the installer needs' % (name, package))
+            skipped.append('%s (%s)' % (name, package))
+            continue
+        try:
+            bundle_host_tool(live, name, host)
+        except BundleError as e:
+            if required:
+                raise SystemExit('cannot bundle %s (package %s): %s' % (name, package, e))
+            skipped.append('%s (%s: %s)' % (name, package, e))
+            continue
+        got.append(name)
+    log('bundled: ' + ' '.join(got))
+    if skipped:
+        log('WARNING: not bundled, so the installer cannot offer the matching file system or resize: ' + ', '.join(skipped))
+    hsize = sum(os.path.getsize(os.path.join(live, 'opt/hostlibs', f)) for f in os.listdir(os.path.join(live, 'opt/hostlibs')))
+    log('%.1f MiB of tools and libraries' % (hsize / 2**20))
 
     log('installer')
     idst = os.path.join(live, 'opt/ouatos-installer')
     os.makedirs(idst)
-    for f in ('engine.py', 'fatfs.py', 'fbgui.py', 'fontspec.py', 'installer.py', 'media.py', 'policy.py', 'font.bin'):
+    for f in INSTALLER_FILES:
         shutil.copy2(os.path.join(installer_dir, f), idst)
     log('pre-compiling Python bytecode')
     mnt = os.path.join(rootfs, 'mnt/live')

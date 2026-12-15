@@ -34,8 +34,8 @@ def read_gpt(f, lbs=512):
         name = r[56:128].decode('utf-16le').rstrip('\0')
         assert res['primary']['first_usable'] <= first <= last <= res['primary']['last_usable'], 'partition outside usable area'
         parts.append(dict(n=i + 1, type=t, first=first, last=last, name=name))
-    for a, b in zip(parts, parts[1:]):
-        assert a['last'] < b['first'], 'overlap'
+    for a, b in zip(sorted(parts, key=lambda p: p['first']), sorted(parts, key=lambda p: p['first'])[1:]):
+        assert a['last'] < b['first'], 'overlap'   # slots need not be in disk order: a kept layout reuses free slot numbers
     for p in parts:
         assert (p['first'] * lbs) % (1 << 20) == 0, 'partition %d not 1MiB aligned' % p['n']
     return parts

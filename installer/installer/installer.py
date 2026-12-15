@@ -7,6 +7,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine
+import partui
 from engine import (BRAND, GiB, MiB, Config, Env, InstallError, brand_name, check_hostname, check_password,
                     check_username, default_hostname, default_swap_bytes, fmt_size, list_disks, plan_layout,
                     system_name)
@@ -15,8 +16,8 @@ STEP_TITLES = ['Welcome', 'Disk', 'Partitions', 'Computer', 'Root password', 'Ac
 PAGES = ['welcome', 'disk', 'layout', 'computer', 'root', 'account', 'review', 'install']
 
 
-class Wizard:
-    def __init__(self, scr, fonts, scale, env, info, disks_fn=None, power_fn=None, input_has_pointer=True):
+class Wizard(partui.PartitionPages):
+    def __init__(self, scr, fonts, scale, env, info, disks_fn=None, power_fn=None, input_has_pointer=True, table_fn=None):
         import fbgui
         self.g = fbgui
         self.scr, self.env, self.info = scr, env, info
@@ -41,6 +42,7 @@ class Wizard:
         self.last_draw = 0.0
         self.has_pointer = input_has_pointer
         self.ui.focus = 'next'
+        self.init_parts(table_fn)
         self.refresh_disks()
 
     # ------------------------------------------------------------------ helpers
@@ -76,13 +78,15 @@ class Wizard:
     def goto(self, page):
         self.page, self.err = page, ''
         self.ui.focus = {'welcome': 'next', 'disk': 'next', 'layout': 'next', 'computer': 'host',
-                         'root': 'rpw', 'account': 'user', 'review': 'install', 'done': 'reboot', 'error': 'reboot'}.get(page)
+                         'root': 'rpw', 'account': 'user', 'review': 'install', 'done': 'reboot', 'error': 'reboot',
+                         'partedit': 'size'}.get(page)
         self.ui.hover = self.ui.pressed = None
         if page == 'disk':
             self.refresh_disks()
             first = next((d.name for d in self.disks if d.usable), None)
             self.ui.focus = 'next' if self.sel else ('disk:' + first if first else 'refresh')
         if page == 'layout':
+            self.enter_layout()
             self.swap_on = self.swap_possible() and self.selected_disk().size >= 24 * GiB
 
     # ------------------------------------------------------------------ navigation
@@ -96,7 +100,9 @@ class Wizard:
                 return True
             self.goto('layout')
         elif p == 'layout':
-            self.goto('computer')
+            return self.layout_next()
+        elif p == 'partedit':
+            return self.edit_apply()
         elif p == 'computer':
             h = self.host.text.strip().lower()
             e = check_hostname(h)
@@ -126,6 +132,9 @@ class Wizard:
         return True
 
     def go_back(self):
+        if self.page == 'partedit':
+            self.goto('layout')
+            return True
         i = PAGES.index(self.page) if self.page in PAGES else 0
         if self.page in ('install', 'done') or i == 0:
             return False
@@ -133,6 +142,8 @@ class Wizard:
         return True
 
     def activate(self, wid):
+        if self.page in ('layout', 'partedit') and self.parts_activate(wid):
+            return True
         if wid == 'next':
             return self.go_next()
         if wid == 'back':
@@ -166,8 +177,9 @@ class Wizard:
     # ------------------------------------------------------------------ install worker
     def start_install(self):
         d = self.selected_disk()
-        cfg = Config(d, self.host.text.strip(), self.user.text, self.full.text, self.pw.text, self.swap_bytes(),
-                     root_password=self.rpw.text, skip_nonfree_firmware=self.skip_fw)
+        manual = self.mode == 'manual' and self.mplan is not None
+        cfg = Config(d, self.host.text.strip(), self.user.text, self.full.text, self.pw.text, 0 if manual else self.swap_bytes(),
+                     root_password=self.rpw.text, skip_nonfree_firmware=self.skip_fw, plan=self.mplan if manual else None)
         self.prog = dict(step=0, frac=0.0, msg='Starting…', done=False, error=None)
         self.page = 'install'
         self.ui.focus = None
@@ -219,7 +231,7 @@ class Wizard:
             if self.page == 'disk':
                 self.scroll = max(0, self.scroll + ev[1])
                 return True
-            return False
+            return self.parts_scroll(ev[1])
         if kind == 'key':
             return self.on_key(ev[1], ev[2], ev[3])
         return False
@@ -257,6 +269,9 @@ class Wizard:
             return self.go_back()
         if p == 'disk' and name in ('up', 'down', 'pageup', 'pagedown', 'home', 'end'):
             return self.move_selection(name)
+        handled = self.parts_key(name)
+        if handled is not None:
+            return handled
         if name in ('up', 'left'):
             ui.focus_step(-1)
             return True
@@ -318,7 +333,8 @@ class Wizard:
         ui.text(S(28), S(26), self.brand, 'h1', g.ACCENT_HI, g.SIDEBAR)
         rest = self.sysname[len(self.brand):].strip() if self.sysname.startswith(self.brand) else ''
         ui.text(S(28), S(26) + S(42), (rest + ' installer').strip(), 'small', g.MUTED, g.SIDEBAR)
-        cur = PAGES.index(self.page) if self.page in PAGES else (len(PAGES) if self.page == 'done' else len(PAGES) - 1)
+        shown = 'layout' if self.page == 'partedit' else self.page
+        cur = PAGES.index(shown) if shown in PAGES else (len(PAGES) if self.page == 'done' else len(PAGES) - 1)
         for i, t in enumerate(STEP_TITLES):
             y = S(130) + i * S(40)
             done, now = i < cur, (i == cur and self.page not in ('done',))
@@ -339,6 +355,10 @@ class Wizard:
         x0 = sw + S(44)
         cw = min(W - sw - S(88), S(700))
         getattr(self, 'draw_' + self.page)(x0, S(36), cw)
+        if self.notice:
+            nw = S(360)
+            ui.card(x0 + (cw - nw) // 2, H // 2 - S(30), nw, S(60), fill=g.CARD_HI, border=g.ACCENT_HI)
+            ui.text(x0 + (cw - nw) // 2 + S(20), H // 2 - ui.lineh('bodyb') // 2, self.notice, 'bodyb', g.TEXT, g.CARD_HI)
         ui.end()
 
     # ----- shared chrome
@@ -381,8 +401,8 @@ class Wizard:
                        'This wizard installs %s on your computer. It only takes a few minutes.' % self.sysname)
         ui.card(x, y, w, S(166))
         yy = y + S(18)
-        for t in ('Choose the disk to install on; its contents will be erased',
-                  'Partitions are created automatically',
+        for t in ('Choose the disk to install on',
+                  'Erase it for an automatic layout, or keep and resize partitions',
                   'You pick a computer name and set the root password',
                   'You create your own user account, which can administer the system with sudo'):
             ui.text(x + S(20), yy, '•', 'body', g.ACCENT_HI, g.CARD)
@@ -396,7 +416,7 @@ class Wizard:
 
     def draw_disk(self, x, y, w):
         ui, g, S = self.ui, self.g, self.ui.S
-        y = self.title(x, y, w, 'Choose a disk', 'The selected disk will be erased completely and %s installed on it.' % self.sysname)
+        y = self.title(x, y, w, 'Choose a disk', '%s is installed on the disk you select. Next you choose whether to erase it or keep existing partitions.' % self.sysname)
         rh, gap = S(66), S(10)
         avail = self.btn_y() - S(64) - y - (S(30) if self.err else 0)
         self.visible_rows = max(1, int(avail // (rh + gap)))
@@ -417,47 +437,6 @@ class Wizard:
             ui.text(x, y + S(4), self.err, 'body', g.DANGER, g.BG)
         self.nav(x, w, 'Next', next_enabled=bool(self.sel))
         ui.button('refresh', x, self.btn_y() + S(3), S(120), S(38), 'Rescan', 'normal')
-
-    def draw_layout(self, x, y, w):
-        ui, g, S = self.ui, self.g, self.ui.S
-        d = self.selected_disk()
-        y = self.title(x, y, w, 'Partitions', 'The disk is set up automatically using a GPT partition table (UEFI boot).')
-        plan = self.plan()
-        total = sum(p.last - p.first + 1 for p in plan)
-        col = {'esp': g.WARN, 'root': g.ACCENT, 'swap': g.OK}
-        bar_h = S(26)
-        card_h = S(18) + bar_h + S(16) + S(26) + S(28) * len(plan) + S(12)
-        ui.card(x, y, w, card_h)
-        bx, by, bw = x + S(20), y + S(18), w - S(40)
-        g_scr = self.scr
-        g_scr.rrect(bx, by, bw, bar_h, S(7), g.BORDER, g.CARD)
-        cx, minw = bx, S(12)
-        sizes = [max((p.last - p.first + 1) / total * bw, minw) for p in plan]
-        scale = bw / sum(sizes)
-        for p, sz in zip(plan, sizes):
-            sz = int(sz * scale)
-            g_scr.fill(cx + 1, by + 2, max(sz - 2, 1), bar_h - 4, col[p.kind])
-            cx += sz
-        ty = by + bar_h + S(16)
-        names = {'esp': 'EFI System Partition', 'root': '%s system' % self.brand, 'swap': 'Swap space'}
-        mounts = {'esp': '/boot/efi', 'root': '/', 'swap': '—'}
-        fsn = {'esp': 'FAT32', 'root': 'ext4', 'swap': 'swap'}
-        cols = [x + S(44), x + int(w * 0.46), x + int(w * 0.63), x + int(w * 0.77)]
-        for cxx, head in zip(cols, ('Partition', 'Size', 'Type', 'Mount')):
-            ui.text(cxx, ty, head, 'small', g.MUTED, g.CARD)
-        ty += S(26)
-        for p in plan:
-            g_scr.rrect(x + S(20), ty + S(4), S(14), S(14), S(4), col[p.kind], g.CARD)
-            for cxx, val in zip(cols, (names[p.kind], fmt_size((p.last - p.first + 1) * d.lbs), fsn[p.kind], mounts[p.kind])):
-                ui.text(cxx, ty, val, 'body', g.TEXT, g.CARD)
-            ty += S(28)
-        y += card_h + S(14)
-        ui.card(x, y, w, S(56))
-        ok = self.swap_possible()
-        ui.checkbox('swap', x + S(20), y + S(18), 'Create a swap partition' + ('' if ok else ' (disk too small)'), self.swap_on and ok, ok)
-        y += S(56) + S(16)
-        ui.paragraph(x, y, 'Everything on %s (%s, %s) will be erased.' % (d.title(), d.path, d.size_text()), w, 'bodyb', g.DANGER, g.BG)
-        self.nav(x, w, 'Next')
 
     def draw_computer(self, x, y, w):
         ui, g, S = self.ui, self.g, self.ui.S
@@ -521,29 +500,46 @@ class Wizard:
     def draw_review(self, x, y, w):
         ui, g, S = self.ui, self.g, self.ui.S
         d = self.selected_disk()
-        y = self.title(x, y, w, 'Ready to install', 'Check the summary. Nothing has been changed on your disk yet.')
-        rows = [('Install', self.sysname),
-                ('Disk', '%s  (%s, %s)' % (d.title(), d.path, d.size_text())),
-                ('Partitions', 'GPT · EFI system partition · ext4 root%s' % (
-                    ' · swap %s' % fmt_size(self.swap_bytes()) if self.swap_bytes() else '')),
+        manual = self.mode == 'manual' and self.mplan is not None
+        y = self.title(x, y, w, 'Ready to install',
+                       'Check the summary. Nothing has been changed yet.' if manual else
+                       'Check the summary. Nothing has been changed on your disk yet.')
+        root_it = next((i for i in self.mplan.items if i.mount == '/'), None) if manual else None
+        rows = [] if manual else [('Install', self.sysname)]
+        rows += [('Disk', ('%s  (%s)' % (d.title(), d.size_text())) if manual else '%s  (%s, %s)' % (d.title(), d.path, d.size_text())),
+                ('Partitions', ('Manual · system on %s' % partui.dev_name(d, root_it.slot)
+                                if manual and root_it else 'GPT · EFI system partition · ext4 root%s' % (
+                    ' · swap %s' % fmt_size(self.swap_bytes()) if self.swap_bytes() else ''))),
                 ('Computer name', self.host.text),
                 ('Root account', 'Password set (%d characters)' % len(self.rpw.text)),
                 ('User', '%s  (administrator, uses sudo)' % self.user.text)]
         vw = w - S(190)
-        wrapped = [(k, ui.wrap(v, 'bodyb', vw)) for k, v in rows]
-        heights = [max(S(36), len(ls) * ui.lineh('bodyb') + S(10)) for _, ls in wrapped]
-        card_h = sum(heights) + S(24)
+        if manual:                                              # the list of changes needs the room: one line per row
+            wrapped = [(k, [ui.ellipsize(v, 'bodyb', vw)]) for k, v in rows]
+            heights = [S(30)] * len(rows)
+        else:
+            wrapped = [(k, ui.wrap(v, 'bodyb', vw)) for k, v in rows]
+            heights = [max(S(36), len(ls) * ui.lineh('bodyb') + S(10)) for _, ls in wrapped]
+        card_h = sum(heights) + S(24 if not manual else 18)
         ui.card(x, y, w, card_h)
-        yy = y + S(16)
+        yy = y + S(16 if not manual else 10)
         for (k, ls), rh in zip(wrapped, heights):
             ui.text(x + S(20), yy, k, 'body', g.MUTED, g.CARD)
             for i, ln in enumerate(ls):
                 ui.text(x + S(170), yy + i * ui.lineh('bodyb'), ln, 'bodyb', g.TEXT, g.CARD)
             yy += rh
-        y += card_h + S(18)
+        y += card_h + S(12 if manual else 18)
+        if manual:
+            y = self.review_changes(x, y, w)
         ui.checkbox('nofw', x, y, 'Do not install non-free firmware (not recommended)', self.skip_fw)
-        y += S(40)
-        ui.paragraph(x, y, '⚠  Installing erases everything on %s. This cannot be undone.' % d.path, w, 'bodyb', g.DANGER, g.BG)
+        y += S(36)
+        if manual:
+            warn = ('⚠  The changes marked in red or yellow are made as soon as you press Install now. This cannot be undone.'
+                    if self.mplan.touches_existing_data() else 'The new partitions are created in free space; existing partitions are not touched.')
+            ui.paragraph(x, y, warn, w, 'bodyb', g.DANGER if self.mplan.touches_existing_data() else g.MUTED, g.BG)
+        else:
+            ui.paragraph(x, y, '⚠  Installing erases everything on %s. This cannot be undone.' % d.path, w, 'bodyb', g.DANGER, g.BG)
+        self.review_end = y + ui.lineh('bodyb') * (2 if manual else 1)
         self.nav(x, w, 'Install now', kind='danger', next_id='install')
 
     def draw_install(self, x, y, w):
@@ -647,6 +643,24 @@ class TextFrontend:
             except (ValueError, IndexError):
                 print('Please enter one of the numbers above.')
         swap = default_swap_bytes(disk.size) if disk.size >= 24 * GiB else 0
+        plan = None
+        table, table_err = engine.load_table(disk)
+        if table is None:
+            print('Existing partitions cannot be kept on this disk (%s); it will be erased.' % table_err)
+        else:
+            if table.kind == 'gpt' and table.entries:
+                print('\n%s already holds %d partitions.' % (disk.path, len(table.entries)))
+            elif table.kind == 'mbr':
+                print('\n%s has an old MBR partition table; only GPT is used, so it can only be replaced.' % disk.path)
+            while True:
+                answer = self.ask('Partitioning: 1 = erase the disk and set up automatically, 2 = manual (keep, resize, delete, format)', '1')
+                if answer in ('1', '2'):
+                    break
+                print('Please answer 1 or 2.')
+            if answer == '2':
+                plan = engine.new_plan(disk, table, self.env)
+                plan = partui.text_partition_editor(self.ask, print, disk, plan, self.info, swap)
+                swap = 0
         while True:
             host = self.ask('Computer name', default_hostname(self.osr)).lower()
             e = check_hostname(host)
@@ -680,7 +694,14 @@ class TextFrontend:
             print('Please answer y or n.')
         skip_fw = answer in ('y', 'yes')
         print('\nNon-free firmware: %s' % ('will not be installed' if skip_fw else 'will be installed where a network adapter needs it'))
-        print('This will ERASE %s (%s) and install %s.' % (disk.path, disk.size_text(), name))
+        if plan is None:
+            print('This will ERASE %s (%s) and install %s.' % (disk.path, disk.size_text(), name))
+        else:
+            print('This will change the partitions of %s and install %s:' % (disk.path, name))
+            for _level, text in plan.changes():
+                print('  ' + text)
+            if plan.touches_existing_data():
+                print('The changes above are made as soon as you confirm and cannot be undone.')
         if self.ask('Type YES to continue').strip() != 'YES':
             print('Installation not confirmed. Returning to installation options.')
             return None
@@ -693,7 +714,7 @@ class TextFrontend:
                 print('[%d/%d] %s - %s' % (step + 1, len(engine.STEPS), engine.STEPS[step][0], msg), flush=True)
         try:
             engine.Installer(Config(disk, host, user, full, pw, swap, root_password=rpw,
-                                       skip_nonfree_firmware=skip_fw), self.env, cb).run()
+                                       skip_nonfree_firmware=skip_fw, plan=plan), self.env, cb).run()
         except InstallError as e:
             print('\nInstallation failed: %s\n%s\n(log: %s)' % (e, getattr(e, 'detail', ''), engine.LOG_FILE))
             return 2

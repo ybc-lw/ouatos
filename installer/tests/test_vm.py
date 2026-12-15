@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 """Install the ouatos ISO inside a QEMU VM, then boot the installed disk.
 
@@ -181,8 +182,21 @@ def drive_install(con, scale=1):
     print(f"installer is up; target disk /dev/{m.group(2)} (menu entry {m.group(1)})")
     con.expect(r"Install on which disk\? \(number\): ", 30)
     con.send(m.group(1) + "\n")
+
+    # A disk with a readable partition table gets an extra partitioning prompt.
+    # A blank disk skips it, so accept either prompt as the next one.
+    m = con.expect(
+        r"(?P<partitioning>Partitioning: 1 = erase the disk and set up automatically, "
+        r"2 = manual \(keep, resize, delete, format\) \[1\]: )|"
+        r"(?P<hostname>Computer name \[[^\]\n]*\]: )",
+        60 * scale
+    )
+    if m.group("partitioning"):
+        con.send("1\n")
+        con.expect(r"Computer name \[[^\]\n]*\]: ", 60 * scale)
+    con.send("\n")
+
     for prompt, reply in [
-        (r"Computer name \[[^\]\n]*\]: ", "\n"),
         (r"Username: ", USERNAME + "\n"),
         (r"Root password: ", ROOT_PW + "\n"),
         (r"Confirm root password: ", ROOT_PW + "\n"),

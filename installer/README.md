@@ -25,7 +25,7 @@ reads the build host's file; `/usr/lib/os-release` is used only if `/etc/os-rele
 `VERSION_ID` become `_`; the name always starts with lowercase `ouatos`. The name is decided right after the image is
 unpacked, so a missing `VERSION_ID` fails the build before the ISO is assembled, not at the end.
 
-Needs root, zstd, Pillow, the DejaVu fonts (`fonts-dejavu-core` on Debian/Ubuntu; the installer's font atlas is rendered from them), mke2fs and `lsinitramfs` from initramfs-tools-core. Network firmware (below) also needs `apt-get`,
+Needs root, zstd, Pillow, the DejaVu fonts (`fonts-dejavu-core` on Debian/Ubuntu; the installer's font atlas is rendered from them), e2fsprogs (mke2fs, e2fsck, resize2fs) and `lsinitramfs` from initramfs-tools-core. For the other file systems of the partition editor install any of `btrfs-progs`, `xfsprogs`, `ntfs-3g`, `exfatprogs`, `f2fs-tools`, `dosfstools`, `fatresize` on the build host: each one found is bundled (with its libraries), each one missing is reported by the build and simply not offered by the installer. Network firmware (below) also needs `apt-get`,
 `debian-archive-keyring` (the image's own copy is used if it has one) and network access to a Debian mirror.
 
 ### Network adapter firmware
@@ -55,7 +55,41 @@ every machine with, say, any Intel device). The packages' copyright files go to 
 
 ## What the installer does
 Welcome → Disk → Partitions → Computer name (default `ouatos`) → Root password → Account → Review → Install → Done.
-* GPT, whole disk: 512 MiB ESP (FAT32) + ext4 root (+ swap, optional: offered from 12 GiB disks, on by default from 24 GiB).
+* **Partitioning** (GPT only, never MBR), two modes on the *Partitions* page (the text installer asks the same question):
+  * *Erase disk (automatic)*: 512 MiB ESP (FAT32) + ext4 root (+ swap, optional: offered from 12 GiB disks, on by default from 24 GiB).
+  * *Manual*: a graphical list (disk bar + partitions + free space) or, in text mode, a command loop. Per partition you can
+    **keep** it untouched, **delete** it (and restore it before installing), **resize** it, **format** it as another file system,
+    set its **mount point**, and **create** new partitions in free space. Nothing is written until the Review page is confirmed.
+    * *Shrinking* keeps the data: the installer measures what is in use (superblock for ext*/Btrfs/XFS, `ntfsresize --info`,
+      `fatresize --info`, `btrfs inspect-internal min-dev-size`) and refuses any size below that plus a safety margin
+      (ext 5 % + 64 MiB, NTFS 5 % + 128 MiB, Btrfs 10 % + 128 MiB and never below 256 MiB, the kernel's limit). Windows
+      volumes that were hibernated or not shut down cleanly are refused with an explanation. XFS, exFAT and F2FS cannot be
+      shrunk (no tool exists); they can be kept, formatted or deleted. The ESP is never resized.
+    * *Growing* into free space behind a partition resizes the file system as well (ext*, NTFS, Btrfs, XFS, FAT, F2FS).
+    * *Swap*: a swap partition is an ordinary partition here; resize it (it is re-created) or add several.
+    * *Formats*: ext4 (the system partition `/` is always a freshly formatted ext4), Btrfs, XFS, NTFS, FAT32, exFAT, F2FS,
+      ext3, ext2, swap, offered only when the tool is bundled. Each also has a minimum size (e.g. XFS 300 MiB, Btrfs 109 MiB).
+    * *Mount points*: `/` (ext4, formatted), `/boot/efi` (an existing FAT ESP is kept, so Windows' boot files survive and only
+      `EFI/ouatos` is added; `EFI/BOOT/BOOTX64.EFI` of another system is not overwritten), `/home`, `/srv`, `/opt`, `/mnt`, or
+      any path you type. Other partitions are mounted after the image is unpacked and **before the user is created**, so a
+      separate `/home` receives the new home directory; they get `nofail` fstab entries (NTFS/FAT/exFAT: `ntfs3`/`vfat`/`exfat`
+      with `uid=1000`).
+    * Partition numbers never change: a kept partition stays in its GPT slot (so Windows' boot configuration and existing
+      fstab entries remain valid), new partitions take the lowest free slot, and the disk GUID, partition GUIDs, names and
+      attribute flags of kept partitions are preserved. The partition table is only rewritten after every shrink has
+      succeeded; kept partitions are never written to except by the resize tools.
+    * **Before anything is changed** the engine re-reads the disk and compares it with what the editor showed: table type, disk
+      GUID, and for every partition its position, type GUID, unique GUID, attribute flags and name. Any difference, even a
+      renamed partition, stops the installation with the difference named, and nothing is written.
+    * **A backup of the partition table** (the sectors a GPT rewrite overwrites: protective MBR, both headers, both entry
+      arrays) is saved to `/tmp/ouatos-partition-table-<disk>-<time>.bin` with a `.txt` that lists the old partitions and
+      contains a ready restore script, and both files are copied into the new system's `/var/backups/`.
+    * **The new table is read back and compared field by field** (both GPT copies valid, disk GUID, every partition), and
+      kept partitions must have left with exactly the type, unique GUID, attributes and name they came with.
+    * **If anything fails after the table was touched** (verification, kernel re-read, growing a file system) the saved
+      sectors are written back and checked. The one exception: once a file system has been *grown*, the old table would
+      truncate it, so the new table stays and the error says so. Nothing is wiped (deleted partitions, partitions that are
+      to be formatted) until the new table has been verified and the file systems resized.
 * Writes the OS to disk, sets `/etc/hostname`, `/etc/hosts`, `/etc/fstab` (UUIDs).
 * Asks for a **root password** (own wizard step) and sets it; creates one user (bash) whose primary group is a new group of the same name and who is also in `sudo` (which the
   OS's sudoers already allows), `adm`, `cdrom`, `audio`, `video`, `plugdev` and `users`, as far as the image has these groups
@@ -107,10 +141,16 @@ or, for existing files, from the image.
 * `build/firmware.py`   – fetches the firmware packages and derives the adapter-to-package table from the image's kernel
 * `build/gen_font.py`   – pre-renders the glyph atlas used by the framebuffer GUI
 * `build/rootfs_info.py` – reads the image once (os-release, kernel, users and groups, installed size, Git LFS stubs)
-* `installer/installer/` – `engine.py` (disks, GPT, mkfs, extraction, accounts, GRUB), `fatfs.py` (FAT writer),
+* `installer/installer/` – `engine.py` (disks, GPT, mkfs, extraction, accounts, GRUB), `diskmgr.py` (reads GPT and file-system
+                         superblocks, the edit plan and its rules, the mkfs / resize tool wrappers), `partui.py` (the manual
+                         partitioning screens and the text-mode editor), `fatfs.py` (FAT writer),
                          `fbgui.py` (framebuffer toolkit + evdev input), `installer.py` (wizard + text fallback),
                          `policy.py` (safe paths into the target, machine-id)
 * `tests/`             – `test_firmware.py` (offline: real .deb files, fake kernel modules, stub apt, recorded chroot),
+                         `test_diskmgr.py` (GPT round trips, edit rules, and a real loop-disk run that shrinks NTFS and ext4 with
+                         data in them, keeps others bit-for-bit and creates seven new file systems), `test_partition_gui.py`
+                         (the manual screens driven by mouse and keyboard, the text editor), `test_bundle.py` (every bundled tool
+                         runs from an otherwise empty chroot),
                          FAT / GPT / ISO validators, end-to-end engine test on a loop disk, GUI + input tests,
                          `test_vm.py` (QEMU: install the ISO, boot the result; `--guest-checks` also checks the memory
                          budget and the node / pnpm / llama-server versions inside the installed system)
@@ -136,11 +176,19 @@ Because the installer fixes nothing, the archive has to be right when it is made
 
 ## Known limits
 UEFI only: the ISO has no BIOS boot code, and the installer always writes an ESP, never a BIOS-boot partition.
-Secure Boot must be off (GRUB is unsigned). Automatic whole-disk partitioning only. US keyboard layout.
+Secure Boot must be off (GRUB is unsigned). US keyboard layout.
+Partition editor: GPT only (a disk with an MBR table can only be replaced; a GPT with an unusual layout can only be erased);
+existing partitions are never moved (they are shrunk from the end or grown into the space behind them); the system partition
+must be ext4 on a partition of its own; resizing NTFS leaves a "check this disk" flag for Windows's next start (normal);
+BitLocker, LUKS, LVM and RAID members are recognised and can be kept or deleted but not resized or mounted; mounting NTFS,
+exFAT, Btrfs, XFS or F2FS needs the kernel module to be in the ISO and in the installed system's kernel.
 USB sticks: UEFI boot only (the hybrid MBR exposes the EFI image). Needs ~1 GiB RAM and a disk of at least 4 GiB, and the root partition must hold the unpacked image
 x 1.3 + 256 MiB, so an image with torch and models needs a much larger disk.
-The OS image ships no e2fsprogs/dosfstools: the installer bundles `mke2fs` from the build host (GPLv2, notice in
-`/ouatos/licenses`) and writes FAT itself; fstab disables fsck passes accordingly.
+The OS image ships no e2fsprogs/dosfstools: the installer bundles `mke2fs`, `e2fsck`, `resize2fs` (and, when present on the build
+host, the Btrfs, XFS, NTFS, exFAT, F2FS and FAT tools) with their libraries under `/opt/hostlibs` (the dependency list is read
+from the ELF headers and cross-checked with `ldd`: a library that is not found, not reported, or a missing loader stops the build
+for a required tool and skips an optional one with the reason; GPL, notices in
+`/ouatos/licenses`) and writes FAT itself when `mkfs.fat` is missing; fstab disables fsck passes accordingly.
 
 Network firmware: only adapters (PCI, USB, SDIO) whose driver sits under `drivers/net/` are covered; Bluetooth, audio and
 GPU firmware are not bundled. Nothing configures the network (no Wi-Fi credentials): the firmware only lets the kernel bring

@@ -12,7 +12,9 @@ are fetched with `apt-get download` from the non-free-firmware component of the 
 the image's apt sources, or --firmware-suite) and put on the ISO; the installer installs the ones whose adapters it finds.
 --firmware-dir DIR uses .deb files you downloaded yourself instead of the network.
 
-Needs root (chroot/mount), Python 3 with Pillow (font atlas), mke2fs (bundled into the installer), lsinitramfs (initramfs-tools-core), and
+Needs root (chroot/mount), Python 3 with Pillow (font atlas), e2fsprogs (mke2fs, e2fsck, resize2fs: bundled into the installer;
+the optional btrfs-progs, xfsprogs, ntfs-3g, exfatprogs, f2fs-tools, dosfstools and fatresize are bundled too when installed, and
+the installer offers exactly the file systems whose tools it finds), lsinitramfs (initramfs-tools-core), and
 no external ISO authoring tools: ISO 9660, El Torito (UEFI), FAT and cpio are written by the code in build/.
 """
 import argparse
@@ -255,6 +257,15 @@ def main():
         json.dump(info, f)
     for src, name in (('/usr/share/doc/fonts-dejavu-core/copyright', 'DejaVu-fonts.txt'),
                       ('/usr/share/doc/e2fsprogs/copyright', 'e2fsprogs.txt'),
+                      # file-system tools bundled into the installer (only those present on the build host are shipped)
+                      ('/usr/share/doc/ntfs-3g/copyright', 'ntfs-3g.txt'),
+                      ('/usr/share/doc/btrfs-progs/copyright', 'btrfs-progs.txt'),
+                      ('/usr/share/doc/xfsprogs/copyright', 'xfsprogs.txt'),
+                      ('/usr/share/doc/exfatprogs/copyright', 'exfatprogs.txt'),
+                      ('/usr/share/doc/f2fs-tools/copyright', 'f2fs-tools.txt'),
+                      ('/usr/share/doc/dosfstools/copyright', 'dosfstools.txt'),
+                      ('/usr/share/doc/fatresize/copyright', 'fatresize.txt'),
+                      ('/usr/share/doc/libparted2t64/copyright', 'libparted.txt'),
                       (os.path.join(rootfs, 'usr/share/doc/grub-common/copyright'), 'grub.txt'),
                       (os.path.join(rootfs, 'usr/share/doc/linux-image-%s/copyright' % kver), 'linux-kernel.txt')):
         if os.path.exists(src):

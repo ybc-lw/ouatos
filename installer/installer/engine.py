@@ -18,11 +18,12 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
-import zlib
 
+import diskmgr
 import fatfs
 import media as _media
 import policy
@@ -551,9 +552,7 @@ def default_swap_bytes(disk_size):
 # ---------------------------------------------------------------------------
 # partition layout + GPT
 # ---------------------------------------------------------------------------
-GUID_ESP = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
-GUID_LINUX = '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
-GUID_SWAP = '0657FD6D-A4AB-43C4-84E5-0933C84B4F4F'
+GUID_ESP, GUID_LINUX, GUID_SWAP = diskmgr.GUID_ESP, diskmgr.GUID_LINUX, diskmgr.GUID_SWAP
 ESP_SIZE = 512 * MiB
 
 
@@ -564,6 +563,10 @@ class Part:
         self.uuid = str(uuid.uuid4())           # GPT partition GUID
         self.number = 0
         self.fs_uuid = None
+        self.attrs = 0                          # GPT attribute flags (kept for partitions that already existed)
+        self.keep = False                       # True: the file system on it is not created again
+        self.mount = ''                         # mount point in the new system ('' = not mounted)
+        self.orig = None                        # diskmgr.PartInfo of a partition that existed before
 
     def bytes(self, lbs):
         return (self.last - self.first + 1) * lbs
@@ -593,39 +596,52 @@ def plan_layout(size, lbs, swap_bytes):
         parts.append(Part('swap', root_end, end - 1, GUID_SWAP, 'swap', 'swap', 'swap'))
     for i, p in enumerate(parts, 1):
         p.number = i
+        p.mount = {'esp': diskmgr.ESP_MOUNT, 'root': '/'}.get(p.kind, '')
     return parts
 
 
+def parts_from_plan(plan):
+    """The engine's partition list for a diskmgr.Plan; every partition keeps its GPT slot as its number."""
+    parts = []
+    for it in plan.items:
+        p = Part(it.kind, it.first, it.last, it.guid, it.name, it.fs, it.label)
+        p.uuid, p.number, p.attrs = it.uuid, it.slot, it.attrs
+        p.keep, p.mount, p.orig = not it.format, it.mount, it.orig
+        p.fs_uuid = (it.fs_uuid or None) if p.keep else None
+        parts.append(p)
+    return parts
+
+
+def load_table(disk):
+    """The partition table of `disk` as diskmgr.TableInfo, or (None, reason) if it cannot be used for editing."""
+    try:
+        return diskmgr.read_disk(disk.path, disk.size, disk.lbs), ''
+    except diskmgr.DiskError as e:
+        return None, str(e)
+    except OSError as e:
+        return None, 'The disk could not be read (%s).' % (e.strerror or e)
+
+
+def new_plan(disk, table, env):
+    """An editable diskmgr.Plan that starts out as the disk is now."""
+    plan = diskmgr.Plan(disk.size, disk.lbs, table, env.toolbox())
+    plan.dev_of = lambda part: part_path(disk.path, part.slot)
+    return plan
+
+
 def build_gpt(total, lbs, parts, disk_guid):
-    """Returns [(byte_offset, bytes)] covering protective MBR, both headers, both entry arrays."""
-    esec = gpt_entry_sectors(lbs)
-    ents = bytearray(128 * 128)
-    for i, p in enumerate(parts):
-        ents[i * 128:(i + 1) * 128] = (uuid.UUID(p.guid).bytes_le + uuid.UUID(p.uuid).bytes_le +
-                                       struct.pack('<QQQ', p.first, p.last, 0) +
-                                       p.name.encode('utf-16le').ljust(72, b'\0')[:72])
-    ecrc = zlib.crc32(bytes(ents)) & 0xFFFFFFFF
-    first_usable, last_usable = 2 + esec, total - 2 - esec
+    """Returns [(byte_offset, bytes)] covering protective MBR, both headers, both entry arrays.
 
-    def header(cur, alt, elba):
-        h = bytearray(92)
-        h[0:8] = b'EFI PART'
-        struct.pack_into('<IIII', h, 8, 0x00010000, 92, 0, 0)
-        struct.pack_into('<QQQQ', h, 24, cur, alt, first_usable, last_usable)
-        h[56:72] = uuid.UUID(disk_guid).bytes_le
-        struct.pack_into('<QIII', h, 72, elba, 128, 128, ecrc)
-        struct.pack_into('<I', h, 16, zlib.crc32(bytes(h)) & 0xFFFFFFFF)
-        return bytes(h).ljust(lbs, b'\0')
-
-    mbr = bytearray(lbs)
-    struct.pack_into('<B3sB3sII', mbr, 446, 0, b'\x00\x02\x00', 0xEE, b'\xFF\xFF\xFF', 1,
-                     min(total - 1, 0xFFFFFFFF))
-    mbr[510:512] = b'\x55\xAA'
-    return [(0, bytes(mbr)),
-            (lbs, header(1, total - 1, 2)),
-            (2 * lbs, bytes(ents)),
-            ((total - 1 - esec) * lbs, bytes(ents)),
-            ((total - 1) * lbs, header(total - 1, 1, total - 1 - esec))]
+    A partition sits in the GPT slot named by its `number` (partitions without a number are numbered in order)."""
+    class _E:
+        pass
+    ents = []
+    for i, p in enumerate(parts, 1):
+        e = _E()
+        e.slot, e.first, e.last, e.guid, e.uuid, e.name = p.number or i, p.first, p.last, p.guid, p.uuid, p.name
+        e.attrs = getattr(p, 'attrs', 0)
+        ents.append(e)
+    return diskmgr.build_gpt(total, lbs, ents, disk_guid)
 
 
 # ---------------------------------------------------------------------------
@@ -664,15 +680,19 @@ class KernelPartitions:
     def path(self, disk, part):
         return part_path(disk.path, part.number)
 
+    def attach(self, disk, parts):
+        """Device nodes of partitions that already exist: the kernel has them."""
+
     def release(self):
         pass
 
 
 class Env:
-    def __init__(self, media='/run/iso', target='/mnt/target', scanner=None, mke2fs=None, modaliases=None):
+    def __init__(self, media='/run/iso', target='/mnt/target', scanner=None, mke2fs=None, modaliases=None, tools=None):
         self.media, self.target = as_media(media), target
         self.scanner = scanner or KernelPartitions()
         self._mke2fs = mke2fs
+        self._tools = tools
         self.modaliases = modaliases or hw_modaliases       # tests replace it with a fixed set of devices
 
     def mke2fs(self):
@@ -682,6 +702,16 @@ class Env:
             if os.path.exists(c):
                 return [c]
         raise InstallError('No ext4 formatting tool is available in the installer.')
+
+    def toolbox(self):
+        """The file-system tools (formatting, resizing); which ones exist depends on what the ISO bundles."""
+        if self._tools is None:
+            try:
+                mk = self.mke2fs()
+            except InstallError:
+                mk = None
+            self._tools = diskmgr.Toolbox(run=sh, mke2fs=mk)
+        return self._tools
 
 
 # ---------------------------------------------------------------------------
@@ -732,11 +762,12 @@ class Chroot:
 # ---------------------------------------------------------------------------
 class Config:
     def __init__(self, disk, hostname, username, fullname, password, swap_bytes=0, root_password=None,
-                 skip_nonfree_firmware=False):
+                 skip_nonfree_firmware=False, plan=None):
         self.disk, self.hostname, self.username = disk, hostname, username
         self.fullname, self.password, self.swap_bytes = fullname, password, swap_bytes
         self.root_password = root_password          # None = leave the root account locked
         self.skip_nonfree_firmware = skip_nonfree_firmware  # True = do not install the bundled non-free firmware
+        self.plan = plan            # diskmgr.Plan from the partition editor; None = erase the disk and lay it out automatically
 
 
 STEPS = [
@@ -865,6 +896,10 @@ class Installer:
                 raise InstallError(error)
             if not self.env.media.exists():
                 raise InstallError('The system image could not be found on the installation medium.')
+            if self.cfg.plan is not None:
+                bad = self.cfg.plan.problems(int(self.info['installed_bytes'] * 1.3) + 256 * MiB)
+                if bad:
+                    raise InstallError(bad[0])
             self.step_prepare_disk()
             self.step_make_filesystems()
             self.step_extract()
@@ -873,6 +908,9 @@ class Installer:
             self.step_finish()
         except InstallError:
             raise
+        except diskmgr.DiskError as e:                # a message that is already written for the user
+            log('disk error: %s %s' % (e, e.detail))
+            raise InstallError(str(e), e.detail)
         except Exception as e:                        # unexpected bug: still tell the user something useful
             log('UNEXPECTED: %r' % (e,))
             import traceback
@@ -889,6 +927,8 @@ class Installer:
 
     # -------------------------------------------------------------- 1. partitions
     def step_prepare_disk(self):
+        if self.cfg.plan is not None:
+            return self._prepare_manual()
         d = self.cfg.disk
         self.progress(0, 0, 'Partitioning %s' % d.path)
         total = d.size // d.lbs
@@ -926,24 +966,214 @@ class Installer:
                 f.write(bytes(MiB if size >= 2 * MiB else size))
         self.progress(0, 1.0, 'Partition table written')
 
+
+    # ---- the partition editor's plan: keep / shrink / grow / delete / format / create, then write the table
+    def _wipe_zones(self, f, first, last, lbs):
+        """Zero the places where file-system, LVM, RAID and Btrfs signatures live, in sectors first..last."""
+        start, end = first * lbs, (last + 1) * lbs
+        n = end - start
+        edge = min(MiB, n)
+        zones = [(start, edge), (end - edge, edge)]
+        if n > 64 * MiB + 64 * 1024:
+            zones.append((start + 64 * MiB, 64 * 1024))           # Btrfs' second superblock
+        for off, ln in zones:
+            f.seek(off)
+            f.write(bytes(ln))
+
+    def _prepare_manual(self):
+        d, plan, scanner = self.cfg.disk, self.cfg.plan, self.env.scanner
+        tb = self.env.toolbox()
+        kernel = isinstance(scanner, KernelPartitions)
+        L, total = d.lbs, d.size // d.lbs
+        if (plan.size, plan.lbs) != (d.size, d.lbs):
+            raise InstallError('The selected disk changed. Start the partitioning again.')
+        self.progress(0, 0, 'Checking %s' % d.path)
+        self.parts = parts_from_plan(plan)
+        root = next(p for p in self.parts if p.kind == 'root')
+        need = int(self.info['installed_bytes'] * 1.3) + 256 * MiB
+        if root.bytes(L) < need:
+            raise InstallError('The system partition is too small: %s are needed for the system.' % fmt_size(need))
+        for _lvl, text in plan.changes():
+            log('plan: ' + text)
+        log('layout: ' + ', '.join('p%d %s %d-%d%s' % (p.number, p.kind, p.first, p.last, ' (kept)' if p.keep else '')
+                                   for p in self.parts))
+        if kernel:
+            validate_disk(d, self.env.media)
+        # the disk has to be exactly what the editor showed: kind, disk GUID and every partition's position, type GUID, unique
+        # GUID, attributes and name (not only where it starts and ends)
+        try:
+            cur = diskmgr.read_disk(d.path, d.size, d.lbs)
+        except (diskmgr.DiskError, OSError) as e:
+            raise InstallError('The partition table could not be read again: %s' % e)
+        diff = diskmgr.table_differences(plan.table, cur)
+        if diff:
+            log('disk changed since it was listed: ' + '; '.join(diff))
+            raise InstallError('The partitions on the disk changed after they were listed (%s). Go back and start the '
+                               'partitioning again.' % diff[0])
+        bad = plan.preservation_errors()
+        if bad:                                          # a bug in the editor must never reach the disk
+            raise InstallError('Internal error: the plan would alter a partition that is meant to be kept (%s).' % bad[0])
+        # a copy of the table as it is now: kept in the live system, copied into the new one, and put back if anything fails
+        with open(d.path, 'rb') as f:
+            backup = diskmgr.TableBackup.capture(f.fileno(), d.size, d.lbs, meta=dict(disk=d.path, model=d.title()))
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        self.table_backup = os.path.join(tempfile.gettempdir(), '%s-partition-table-%s-%s.bin'
+                                         % (BRAND, os.path.basename(d.path), stamp))
+        backup.save(self.table_backup)
+        with open(self.table_backup[:-4] + '.txt', 'w') as f:
+            f.write(backup.describe(d.path, cur))
+        log('partition table backed up to %s' % self.table_backup)
+        # partitions that exist now, as they are now (their device nodes are needed to resize the file systems)
+        before = {}
+        for o in plan.orig.values():
+            q = Part('data', o.first, o.last, o.guid, o.name, o.fs)
+            q.number = o.slot
+            before[o.slot] = q
+        if hasattr(scanner, 'attach'):
+            scanner.attach(d, list(before.values()))
+        kept = [i for i in plan.items if i.orig and not i.format]
+        shrinks = [i for i in kept if i.last < i.orig.last]
+        grows = [i for i in kept if i.last > i.orig.last]
+        # 1. check every shrink before anything is changed: the data must fit, the file system must be healthy
+        for n, i in enumerate(shrinks):
+            dev = scanner.path(d, before[i.slot])
+            self.progress(0, 0.02 + 0.08 * n / max(1, len(shrinks)), 'Checking %s' % dev)
+            o = i.orig
+            o.dev = dev
+            mn, why = tb.measure(o)
+            if mn is None:
+                raise InstallError('Partition %d cannot be shrunk: %s' % (i.slot, why))
+            if i.bytes(L) < mn:
+                raise InstallError('Partition %d is too small for its data: at least %s are needed.' % (i.slot, fmt_size(mn)))
+            if i.fs in diskmgr.EXT_FS:
+                tb.check_ext(dev)
+                est = tb.ext_min_blocks(dev)
+                if est and est > i.bytes(L):
+                    raise InstallError('Partition %d is too small for its data: at least %s are needed.' % (i.slot, fmt_size(est)))
+        # 2. shrink the file systems (the partitions are cut afterwards, so a failure here loses nothing)
+        for n, i in enumerate(shrinks):
+            dev = scanner.path(d, before[i.slot])
+            self.progress(0, 0.1 + 0.35 * n / max(1, len(shrinks)),
+                          'Shrinking the %s file system on partition %d' % (diskmgr.fs_title(i.fs), i.slot))
+            tb.shrink(i.fs, dev, i.bytes(L))
+        # 3. write the table, read it back and compare, then re-read it in the kernel.  From the first byte written on, a
+        #    failure puts the saved table back; nothing is wiped until the new table has been verified.
+        self.progress(0, 0.5, 'Writing the partition table')
+        wrote, grown = False, []
+        try:
+            with open(d.path, 'r+b', buffering=0) as f:
+                if kernel:
+                    seq = struct.unpack('Q', fcntl.ioctl(f.fileno(), 0x80081280, bytes(8)))[0]
+                    if str(seq) != d.identity:
+                        raise InstallError('The selected disk was replaced. Select the disk again.')
+                    validate_disk(d, self.env.media)
+                wrote = True
+                for off, data in build_gpt(total, L, self.parts, plan.disk_guid):
+                    f.seek(off)
+                    f.write(data)
+                os.fsync(f.fileno())
+            self._verify_written_table(d, plan)
+            self.progress(0, 0.6, 'Re-reading the partition table')
+            scanner.rescan(d, self.parts)
+            # 4. grow file systems into the space their partitions gained
+            by_slot = {p.number: p for p in self.parts}
+            for n, i in enumerate(grows):
+                self.progress(0, 0.7 + 0.2 * n / max(1, len(grows)),
+                              'Growing the %s file system on partition %d' % (diskmgr.fs_title(i.fs), i.slot))
+                tb.grow(i.fs, scanner.path(d, by_slot[i.slot]), i.bytes(L))
+                grown.append(i.slot)
+        except BaseException as e:
+            if not wrote:
+                raise
+            self._roll_back_table(d, backup, before, e, grown)
+            raise                                       # unreachable: _roll_back_table raises
+        # 5. only now wipe what is going away or being replaced (signatures: a deleted Btrfs or LUKS must not come back to
+        #    life inside a new partition, and mkfs does not clear them all)
+        self.progress(0, 0.92, 'Clearing old signatures')
+        with open(d.path, 'r+b', buffering=0) as f:
+            for o in plan.deleted():
+                self._wipe_zones(f, o.first, o.last, L)
+            os.fsync(f.fileno())
+        for i in plan.items:
+            if i.format:
+                part = next(p for p in self.parts if p.number == i.slot)
+                with open(scanner.path(d, part), 'r+b', buffering=0) as f:
+                    self._wipe_zones(f, 0, i.sectors - 1, L)
+                    os.fsync(f.fileno())
+        self.progress(0, 1.0, 'Partition table written')
+
+    def _verify_written_table(self, d, plan):
+        """Read the table back from the disk and compare it with what was meant to be written, field by field."""
+        try:
+            now = diskmgr.read_disk(d.path, d.size, d.lbs)
+        except (diskmgr.DiskError, OSError) as e:
+            raise InstallError('The new partition table cannot be read back from the disk: %s' % e)
+        diff = []
+        if now.kind != 'gpt':
+            diff.append('no GPT found')
+        else:
+            if not (now.primary_ok and now.backup_ok):
+                diff.append('the %s GPT copy is not valid' % ('backup' if now.primary_ok else 'primary'))
+            if now.disk_guid.upper() != plan.disk_guid.upper():
+                diff.append('the disk GUID is %s, expected %s' % (now.disk_guid, plan.disk_guid))
+            diff += diskmgr.entry_differences(plan.items, now.entries)
+        if diff:
+            log('written table does not verify: ' + '; '.join(diff))
+            raise InstallError('The partition table on the disk is not what was written (%s).' % diff[0])
+
+    def _roll_back_table(self, d, backup, before, error, grown=()):
+        """The change failed after the table was touched: put the saved sectors back, check them, tell the kernel.
+        Once a file system has been grown the old table must NOT come back (its partition would cut the file system), so
+        the new layout stays; it is consistent, only the remaining steps did not happen."""
+        text = str(error) if isinstance(error, (InstallError, diskmgr.DiskError)) else 'unexpected error: %s' % error
+        detail = getattr(error, 'detail', '')
+        if grown:
+            log('FAILED after growing partitions %s: the new table is kept (the old one would truncate them)' % list(grown))
+            raise InstallError('%s. Partitions %s were already enlarged, so the new partition table was kept (it matches the '
+                               'file systems); nothing was lost. The old table is saved in %s.'
+                               % (text, ', '.join(map(str, grown)), self.table_backup), detail)
+        log('FAILED after the partition table was written (%s): restoring the saved table' % text)
+        try:
+            with open(d.path, 'r+b', buffering=0) as f:
+                backup.restore(f)
+        except Exception as e:
+            log('RESTORE FAILED: %s' % e)
+            raise InstallError('%s. Putting the old partition table back also failed (%s). The saved table is in %s; '
+                               'see the instructions in the .txt file next to it.' % (text, e, self.table_backup), detail)
+        try:
+            if hasattr(self.env.scanner, 'attach'):
+                self.env.scanner.attach(d, list(before.values()))
+            else:
+                self.env.scanner.rescan(d, list(before.values()))
+        except Exception as e:                            # the table is back on the disk; the kernel will catch up at the next boot
+            log('rescan after restore: %s' % e)
+        raise InstallError('%s. The original partition table was put back; file systems that had been shrunk keep their new, '
+                           'smaller size and no data was lost.' % text, detail)
+
     # -------------------------------------------------------------- 2. filesystems
     def step_make_filesystems(self):
-        d = self.cfg.disk
-        for p in self.parts:
+        d, tb = self.cfg.disk, self.env.toolbox()
+        todo = [p for p in self.parts if not p.keep and p.kind != 'esp']
+        for n, p in enumerate(self.parts):
             dev = self.env.scanner.path(d, p)
             if p.kind == 'root':
-                p.fs_uuid = str(uuid.uuid4())
                 self.root_dev = dev
-                self.progress(1, 0.1, 'Creating the ext4 file system')
-                sh(self.env.mke2fs() + ['-q', '-F', '-t', 'ext4', '-O', '^orphan_file', '-L', BRAND,
-                                        '-U', p.fs_uuid, '-E', 'lazy_itable_init=1,lazy_journal_init=1', dev],
-                   what='Creating the ext4 file system')
-            elif p.kind == 'swap':
-                p.fs_uuid = str(uuid.uuid4())
-                self.progress(1, 0.7, 'Creating swap space')
-                sh(['mkswap', '-q', '-L', 'swap', '-U', p.fs_uuid, dev], what='Creating swap space')
-            elif p.kind == 'esp':
+            if p.keep:
+                if not p.fs_uuid and p.fs:
+                    p.fs_uuid = tb.uuid_of(dev)
+                continue
+            if p.kind == 'esp':                         # formatted together with the bootloader files (see _install_efi)
                 p.fs_uuid = '%04X-%04X' % (uuid.uuid4().int & 0xFFFF, (uuid.uuid4().int >> 16) & 0xFFFF)
+                continue
+            title = diskmgr.fs_title(p.fs)
+            self.progress(1, 0.1 + 0.8 * todo.index(p) / max(1, len(todo)), 'Creating the %s file system' % title
+                          if p.fs != 'swap' else 'Creating swap space')
+            settable = p.fs in ('ext2', 'ext3', 'ext4', 'btrfs', 'xfs', 'swap')
+            want = str(uuid.uuid4()) if settable else None
+            made = tb.mkfs(p.fs, dev, p.label, want, size_bytes=p.bytes(d.lbs), lbs=d.lbs, hidden=p.first)
+            p.fs_uuid = want or made
+            if not p.fs_uuid:
+                raise InstallError('The new %s file system on %s could not be identified.' % (title, dev))
         self.progress(1, 1.0, 'File systems ready')
 
     # -------------------------------------------------------------- 3. extract
@@ -1002,8 +1232,55 @@ class Installer:
         with open(path, 'w') as f:
             f.write(text)
 
+    def _mount_data(self):
+        """Mount the partitions that have their own mount point (/home ...) before the accounts are created, so the
+        new home directory lands on the right partition.  A directory the image does not carry is left to systemd."""
+        tgt, d = self.env.target, self.cfg.disk
+        extra = [p for p in self.parts if p.mount not in ('', '/', diskmgr.ESP_MOUNT) and p.fs in diskmgr.FSTAB]
+        for p in sorted(extra, key=lambda p: p.mount.count('/')):
+            path = policy.tpath(tgt, p.mount.lstrip('/'), follow=True)
+            if not os.path.isdir(path):
+                log('%s is not in the image: it is created and mounted by systemd at boot' % p.mount)
+                continue
+            self.progress(3, 0.02, 'Mounting %s' % p.mount)
+            sh(['mount', '-t', diskmgr.FSTAB[p.fs][0], self.env.scanner.path(d, p), path], what='Mounting %s' % p.mount)
+
+    def _keep_table_backup(self):
+        """Copy the saved partition table into the new system (/var/backups) so it survives the reboot."""
+        src = getattr(self, 'table_backup', None)
+        if not src or not os.path.exists(src):
+            return
+        rel = 'var/backups'
+        if not os.path.isdir(policy.tpath(self.env.target, rel, follow=True)):
+            log('/var/backups is not in the image: the partition table backup stays in %s only' % src)
+            return
+        for ext in ('.bin', '.txt'):
+            name = os.path.basename(src)[:-4] + ext
+            dst = policy.tpath(self.env.target, rel + '/' + name)
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            shutil.copyfile(src[:-4] + ext, dst)
+        log('partition table backup copied to /var/backups/%s' % os.path.basename(src))
+
+    def fstab_text(self):
+        """/etc/fstab for the partitions of this installation (no fsck: the target ships no e2fsprogs, so fsck passes stay 0)."""
+        fstab = ['# /etc/fstab: static file system information (written by the %s installer).' % BRAND,
+                 '# <file system> <mount point> <type> <options> <dump> <pass>']
+        for p in self.parts:
+            if p.kind == 'root':
+                fstab.append('UUID=%s\t/\text4\terrors=remount-ro\t0\t0' % p.fs_uuid)
+            elif p.kind == 'esp':
+                fstab.append('UUID=%s\t/boot/efi\tvfat\tumask=0077,nofail\t0\t0' % p.fs_uuid)
+            elif p.kind == 'swap':
+                fstab.append('UUID=%s\tnone\tswap\tsw\t0\t0' % p.fs_uuid)
+            elif p.mount and p.fs in diskmgr.FSTAB and p.fs_uuid:
+                fstype, opts = diskmgr.FSTAB[p.fs]
+                fstab.append('UUID=%s\t%s\t%s\t%s\t0\t0' % (p.fs_uuid, p.mount, fstype, opts))
+        return '\n'.join(fstab) + '\n'
+
     def step_configure(self):
         tgt, cfg = self.env.target, self.cfg
+        self._mount_data()
         self.progress(3, 0.05, 'Writing system settings')
         # target's own os-release is the source of truth for names from here on
         try:
@@ -1021,17 +1298,8 @@ class Installer:
         i = next((k + 1 for k, h in enumerate(hosts) if h.startswith('127.0.0.1')), 0)
         hosts.insert(i, '127.0.1.1\t%s' % cfg.hostname)
         self._write('etc/hosts', '\n'.join(hosts) + '\n')
-        # fstab (no fsck: the target system ships no e2fsprogs, so fsck passes stay 0)
-        fstab = ['# /etc/fstab: static file system information (written by the %s installer).' % BRAND,
-                 '# <file system> <mount point> <type> <options> <dump> <pass>']
-        for p in self.parts:
-            if p.kind == 'root':
-                fstab.append('UUID=%s\t/\text4\terrors=remount-ro\t0\t0' % p.fs_uuid)
-            elif p.kind == 'esp':
-                fstab.append('UUID=%s\t/boot/efi\tvfat\tumask=0077,nofail\t0\t0' % p.fs_uuid)
-            elif p.kind == 'swap':
-                fstab.append('UUID=%s\tnone\tswap\tsw\t0\t0' % p.fs_uuid)
-        self._write('etc/fstab', '\n'.join(fstab) + '\n')
+        self._write('etc/fstab', self.fstab_text())
+        self._keep_table_backup()
         if not os.path.isdir(policy.tpath(tgt, 'boot/efi', follow=True)):
             log('WARNING: /boot/efi is missing from the system image; the fstab entry for the EFI system partition '
                 'cannot mount until it is created')
@@ -1226,18 +1494,53 @@ class Installer:
             efi = f.read()
         self.progress(4, 0.45, 'Writing the EFI system partition')
         dev = self.env.scanner.path(d, esp)
-        volid = int(esp.fs_uuid.replace('-', ''), 16)
-        with open(dev, 'r+b', buffering=0) as f:
-            fs = fatfs.FatFS(f, 0, esp.bytes(d.lbs), d.lbs, label='EFI', volid=volid, fat_bits=32,
-                             hidden_sectors=esp.first)
-            fs.write_file('EFI/BOOT/BOOTX64.EFI', efi)          # removable-media path: works on any firmware
-            fs.write_file('EFI/%s/grubx64.efi' % BRAND, efi)   # our own entry
-            fs.close()
+        if esp.keep:
+            self._add_to_existing_esp(dev, efi)
+        else:
+            volid = int(esp.fs_uuid.replace('-', ''), 16)
+            with open(dev, 'r+b', buffering=0) as f:
+                fs = fatfs.FatFS(f, 0, esp.bytes(d.lbs), d.lbs, label='EFI', volid=volid, fat_bits=32,
+                                 hidden_sectors=esp.first)
+                fs.write_file('EFI/BOOT/BOOTX64.EFI', efi)          # removable-media path: works on any firmware
+                fs.write_file('EFI/%s/grubx64.efi' % BRAND, efi)   # our own entry
+                fs.close()
         self.progress(4, 0.6, 'Registering the boot entry')
         r = self.ch.run(['/usr/bin/efibootmgr', '-c', '-d', d.path, '-p', str(esp.number), '-L', BRAND,
                          '-l', '\\EFI\\%s\\grubx64.efi' % BRAND], check=False)
         if r.returncode != 0:
             log('efibootmgr failed; relying on the removable-media boot path (EFI/BOOT/BOOTX64.EFI)')
+
+    def _add_to_existing_esp(self, dev, efi):
+        """The EFI system partition was kept (it may hold Windows' or another system's boot files): mount it and add ours."""
+        mp = tempfile.mkdtemp(prefix='ouatos-esp-')
+        try:
+            sh(['mount', '-t', 'vfat', dev, mp], what='Mounting the EFI system partition')
+            try:
+                self._put_efi(mp, efi)
+                os.sync()
+            finally:
+                if sh(['umount', mp], check=False).returncode != 0:
+                    sh(['umount', '-l', mp], check=False)
+        finally:
+            try:
+                os.rmdir(mp)
+            except OSError:
+                pass
+
+    def _put_efi(self, mp, efi):
+        """Add EFI/ouatos/grubx64.efi under `mp`.  The removable-media fallback EFI/BOOT/BOOTX64.EFI is only written when
+        it is missing (or is left over from an earlier ouatos): another system may be relying on it."""
+        base = Path(mp)
+        ours = base / 'EFI' / BRAND
+        had_ours = ours.is_dir()
+        ours.mkdir(parents=True, exist_ok=True)
+        (ours / 'grubx64.efi').write_bytes(efi)
+        fb = base / 'EFI' / 'BOOT' / 'BOOTX64.EFI'
+        if fb.exists() and not had_ours:
+            log('EFI/BOOT/BOOTX64.EFI belongs to another system and was left alone; the boot entry is in the firmware settings')
+        else:
+            fb.parent.mkdir(parents=True, exist_ok=True)
+            fb.write_bytes(efi)
 
     def _wait_uuid_link(self, root):
         """grub-mkconfig only emits root=UUID=... once udev has published /dev/disk/by-uuid/<uuid>."""
