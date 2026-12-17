@@ -4,7 +4,7 @@
 all: build
 
 build:
-	sudo python3 builder/build.py
+	sudo python3 bootstrap/build.py
 	if command -v time >/dev/null 2>&1; then \
 		time sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .; \
 	else \

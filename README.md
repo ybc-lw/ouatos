@@ -38,7 +38,7 @@ Build the installation ISO with:
 make
 ```
 
-This automatically builds the root filesystem (`rootfs`) using `builder/build.py`, then creates the installation ISO using `installer/build_iso.py`.
+This automatically builds the root filesystem (`rootfs`) using `bootstrap/build.py`, then creates the installation ISO using `installer/build_iso.py`.
 
 Prebuilt installation images are available on [GitHub Releases](https://github.com/ybc-lw/ouatos/releases).
 

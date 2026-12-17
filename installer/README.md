@@ -141,7 +141,7 @@ or, for existing files, from the image.
 * `build/firmware.py`   – fetches the firmware packages and derives the adapter-to-package table from the image's kernel
 * `build/gen_font.py`   – pre-renders the glyph atlas used by the framebuffer GUI
 * `build/rootfs_info.py` – reads the image once (os-release, kernel, users and groups, installed size, Git LFS stubs)
-* `installer/installer/` – `engine.py` (disks, GPT, mkfs, extraction, accounts, GRUB), `diskmgr.py` (reads GPT and file-system
+* `installer/` – `engine.py` (disks, GPT, mkfs, extraction, accounts, GRUB), `diskmgr.py` (reads GPT and file-system
                          superblocks, the edit plan and its rules, the mkfs / resize tool wrappers), `partui.py` (the manual
                          partitioning screens and the text-mode editor), `fatfs.py` (FAT writer),
                          `fbgui.py` (framebuffer toolkit + evdev input), `installer.py` (wizard + text fallback),
