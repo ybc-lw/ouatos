@@ -46,7 +46,7 @@ HOST_TOOLS = [
 ]
 HOST_DIRS = ('/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin')
 INSTALLER_FILES = ('engine.py', 'diskmgr.py', 'partui.py', 'fatfs.py', 'fbgui.py', 'fontspec.py', 'installer.py', 'media.py',
-                   'policy.py', 'font.bin')
+                   'policy.py', 'autoinstall.py', 'fatread.py', 'font.bin')
 
 
 def log(*a):

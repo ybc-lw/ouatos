@@ -3,6 +3,9 @@
 The installer ISO boots on **UEFI** machines, shows a graphical installer and installs the OS image it carries
 (`/ouatos/rootfs.tzst`, byte-identical to the rootfs.tar.zst it was built from). BIOS (legacy) boot is not supported.
 
+It can also install **unattended** from a configuration file you drop onto the USB stick, for headless machines and VM
+tests (see *Unattended installation* below and [AUTOINSTALL.md](AUTOINSTALL.md)).
+
 The installer finds the medium by scanning every block device for an ISO 9660 volume labelled `ouatos_install` and
 reads the payload straight from the device (`installer/media.py`): no mount, so it does not depend on the kernel's
 isofs driver, Rock Ridge, blkid or udev. If the medium cannot be found, /init prints diagnostics and opens a shell.
@@ -27,6 +30,9 @@ unpacked, so a missing `VERSION_ID` fails the build before the ISO is assembled,
 
 Needs root, zstd, Pillow, the DejaVu fonts (`fonts-dejavu-core` on Debian/Ubuntu; the installer's font atlas is rendered from them), e2fsprogs (mke2fs, e2fsck, resize2fs) and `lsinitramfs` from initramfs-tools-core. For the other file systems of the partition editor install any of `btrfs-progs`, `xfsprogs`, `ntfs-3g`, `exfatprogs`, `f2fs-tools`, `dosfstools`, `fatresize` on the build host: each one found is bundled (with its libraries), each one missing is reported by the build and simply not offered by the installer. Network firmware (below) also needs `apt-get`,
 `debian-archive-keyring` (the image's own copy is used if it has one) and network access to a Debian mirror.
+
+Unattended installation needs no build option (see below). For headless machines `--kernel-args "console=ttyS0,115200n8"`
+adds kernel options to every boot entry, e.g. a serial console to follow the install.
 
 ### Network adapter firmware
 
@@ -134,6 +140,44 @@ The files it does write (`/etc/hostname`, `/etc/hosts`, `/etc/fstab`, `/etc/mach
 `/boot/grub/grub.cfg`, the account databases through `useradd`/`chpasswd`) get their mode from the installer's `umask 022`
 or, for existing files, from the image.
 
+## Unattended installation
+
+Write the ISO to a USB stick, put a file `autoinstall.conf` into the stick's **first partition**, boot: the installer
+finds the file by itself, starts no GUI, asks nothing, installs with the same engine as the wizard, prints the progress
+on the console and finishes with `poweroff` (default, so that a stick left in the machine does not reinstall it) or
+`reboot`. No special ISO, no second image: the same stick serves any machine, with a different file each time. How to
+write the file: [AUTOINSTALL.md](AUTOINSTALL.md).
+
+* **Where the file lives**: the hybrid partition table that makes the ISO bootable from a stick exposes the ISO's EFI
+  image as partition 1, a 4 MiB FAT16 volume labelled `OUATOSEFI` that any system can mount and write to (the bytes of the
+  ISO inside it change, its ISO 9660 structure does not). `media.RawMedia.read_esp_file` reads the MBR of the
+  installation medium and `installer/fatread.py` (read-only FAT12/16/32 with long names) reads the root directory straight
+  from the device: no mount, no kernel vfat driver, same as the rest of the medium handling. The names accepted are
+  `autoinstall.conf` and `autoinstall.conf.txt`, in any case; larger than 64 KiB is refused. A CD or a plain ISO has no
+  such partition, so it always installs interactively.
+* **When it runs**: `installer.py` asks `autoinstall.detect()` before it opens any UI, so the default boot entry is
+  enough. `ouatos.auto=1` (or `--auto`, `--config=FILE` for development) forces it and then fails loudly if the file is
+  missing; `ouatos.auto=0` turns it off, and the *text mode* boot entry has it, so an attended install is always one
+  menu choice away.
+* **Everything is checked before the first write**: unknown keys, a missing user or password, reserved names, a
+  malformed hash, a swap that does not fit, the partition lines, and the disk itself. `disk = auto` picks the only usable
+  disk and refuses to guess when there are two; the stick is never a candidate; a disk that is named but has not appeared
+  yet is waited for (30 s). A problem prints `Unattended installation not started (nothing was changed): …` and exits
+  with status 1 (the live /init then opens its shell). There is no confirmation question: the configuration that names
+  the disk is the confirmation. `python3 installer/autoinstall.py check FILE` checks a file on any computer.
+* **What it can set**: disk, user (+ full name), password or crypt hash (`password_hash`, applied with `chpasswd -e`) for
+  the user and for root (no root password = root stays locked), computer name, swap, firmware, what to do at the end,
+  and the partitioning: `erase` (whole disk, ESP + ext4 root, optional swap) or `manual`.
+* **Manual partitioning** is the partition editor without the screen: `partition = …` lines (`delete N|all`,
+  `N keep MOUNT`, `N FS MOUNT [SIZE]`, `new FS MOUNT SIZE|rest`) are applied in order to the disk's partition table
+  through the same `diskmgr.Plan` the GUI and the text editor use, so every rule of the editor holds (a `/` ext4 and an
+  EFI partition are required, kept partitions leave unchanged, no shrinking below the data, an old MBR table needs
+  `delete all`). The change list is printed before the install starts.
+* **Result**: `Unattended installation finished: …` and the power action. A failure after the start prints
+  `Installation failed: …` and the tail of the install log, does not power off, and leaves the live /init's shell.
+  The configuration summary (never the passwords) is in the install log that is copied to the new system.
+* **Secrets**: the file is stored unencrypted on the stick. Use hashes (`openssl passwd -6`) and keep the stick private.
+
 ## Layout
 * `build_iso.py`       – orchestrator (see *Building*)
 * `build/isowriter.py`  – ISO 9660 + Rock Ridge + El Torito (UEFI) + hybrid MBR writer (no xorriso needed)
@@ -145,14 +189,24 @@ or, for existing files, from the image.
                          superblocks, the edit plan and its rules, the mkfs / resize tool wrappers), `partui.py` (the manual
                          partitioning screens and the text-mode editor), `fatfs.py` (FAT writer),
                          `fbgui.py` (framebuffer toolkit + evdev input), `installer.py` (wizard + text fallback),
-                         `policy.py` (safe paths into the target, machine-id)
+                         `policy.py` (safe paths into the target, machine-id), `autoinstall.py` (unattended installation:
+                         configuration parser, disk choice, manual partitions, runner), `fatread.py` (read-only FAT
+                         reader for the configuration file on the stick)
 * `tests/`             – `test_firmware.py` (offline: real .deb files, fake kernel modules, stub apt, recorded chroot),
                          `test_diskmgr.py` (GPT round trips, edit rules, and a real loop-disk run that shrinks NTFS and ext4 with
                          data in them, keeps others bit-for-bit and creates seven new file systems), `test_partition_gui.py`
                          (the manual screens driven by mouse and keyboard, the text editor), `test_bundle.py` (every bundled tool
                          runs from an otherwise empty chroot),
                          FAT / GPT / ISO validators, end-to-end engine test on a loop disk, GUI + input tests,
-                         `test_vm.py` (QEMU: install the ISO, boot the result; `--guest-checks` also checks the memory
+                         `test_autoinstall.py` (unattended installation: parser, disk choice, manual plans, runner,
+                         start-up detection, boot menu; the configuration file is put into the EFI partition of a real
+                         hybrid ISO and read back through the real media code, with `fatadd.py` writing it and
+                         `fatcheck.py` validating the FAT), `fatadd.py` (test helper: add a long-named file to a FAT
+                         volume),
+                         `test_vm.py` (QEMU: install the ISO, boot the result; `--unattended` copies the ISO to a "USB
+                         stick" image with an `autoinstall.conf` in its EFI partition, installs from it without answering
+                         anything (`--manual-partitions`: manual layout) and checks that the configuration was applied;
+                         `--guest-checks` also checks the memory
                          budget and the node / pnpm / llama-server versions inside the installed system)
 
 ## What the OS image archive must contain
@@ -172,9 +226,14 @@ Because the installer fixes nothing, the archive has to be right when it is made
 * `build_iso.py` warns when the archive contains Git LFS pointer stubs (real files that were not fetched).
 
 ## Boot menu extras
-`Install … (text mode)` and `Debug shell (no installer)` (kernel options `ouatos.text=1`, `ouatos.shell=1`).
+`Install … (text mode)` and `Debug shell (no installer)` (kernel options `ouatos.text=1 ouatos.auto=0`, `ouatos.shell=1`).
+The first entry installs unattended by itself when the stick holds an `autoinstall.conf`; *text mode* never does.
+`--kernel-args` appends options (e.g. `console=ttyS0,115200n8`) to every entry.
 
 ## Known limits
+Unattended installation: the configuration file can only be added to a stick (or a disk image) that has the hybrid
+partition table, not to a burned CD; a failed unattended install stops in the live shell on
+tty1, which on a headless machine is visible only if the console is also on a serial port (`--kernel-args`).
 UEFI only: the ISO has no BIOS boot code, and the installer always writes an ESP, never a BIOS-boot partition.
 Secure Boot must be off (GRUB is unsigned). US keyboard layout.
 Partition editor: GPT only (a disk with an MBR table can only be replaced; a GPT with an unusual layout can only be erased);

@@ -806,6 +806,18 @@ def main(argv):
 
     info = engine.load_media_info(mediasrc)
 
+    # Unattended: no questions, no framebuffer; the configuration decides everything (autoinstall.py). It starts when
+    # ouatos.auto=1 / --auto / --config says so, or by itself when the installation USB stick holds an autoinstall.conf
+    # (ouatos.auto=0 turns that off: the "text mode" boot entry does).
+    import autoinstall
+    forced = 'ouatos.auto=1' in cmdline() or '--auto' in args or '--config' in args or os.environ.get('OUATOS_AUTO') == '1'
+    disabled = 'ouatos.auto=0' in cmdline() or os.environ.get('OUATOS_AUTO') == '0'
+    if forced or (not disabled and autoinstall.detect(env)):
+        rc, action = autoinstall.run_from(env, info, path=args.get('--config'))
+        if rc == 0:
+            engine.power(action)
+        return rc
+
     text = (
         '--text' in args
         or 'ouatos.text=1' in cmdline()

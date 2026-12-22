@@ -14,7 +14,10 @@ CLI (used by the live /init script):
 import io
 import json
 import os
+import struct
 import sys
+
+import fatread
 
 LABEL = 'ouatos_install'
 SECTOR = 2048
@@ -22,6 +25,8 @@ PAYLOAD_NAMES = ('rootfs.tzst', 'rootfs.tar.zst')
 INFO_NAMES = ('rootfsinfo.json', 'rootfs-info.json')
 OSREL_NAMES = ('os_release', 'os-release')
 DEVFILE = '/run/media.dev'
+FAT_PARTITION_TYPES = (0xEF, 0x01, 0x04, 0x06, 0x0B, 0x0C, 0x0E)       # EFI system partition and the FAT types
+ESP_FILE_LIMIT = 1 << 20
 
 
 class MediaError(Exception):
@@ -202,6 +207,9 @@ class MountedMedia:
             pass
         return None
 
+    def read_esp_file(self, names):
+        return None                              # a directory has no partition table
+
     def describe(self):
         return 'directory ' + self.path
 
@@ -257,6 +265,32 @@ class RawMedia:
             if len(data) != loc[1]:
                 raise MediaError('truncated metadata')
             return data
+
+    def read_esp_file(self, names):
+        """A file from the root directory of the first FAT partition in the medium's own (hybrid MBR) partition table.
+
+        That is the EFI system partition of an installation USB stick written from the ISO: the user can put a file
+        there afterwards. Read straight from the device, no mount. None if there is no such partition or file; MediaError
+        if the file is too large.
+        """
+        with open(self.device, 'rb', buffering=0) as f:
+            mbr = f.read(512)
+            if len(mbr) < 512 or mbr[510:512] != b'\x55\xAA':
+                return None
+            for i in range(4):
+                entry = mbr[446 + 16 * i:462 + 16 * i]
+                start, count = struct.unpack_from('<II', entry, 8)
+                if entry[4] not in FAT_PARTITION_TYPES or not start or not count:
+                    continue
+                try:
+                    data = fatread.find_file(f, start * 512, names, ESP_FILE_LIMIT)
+                except fatread.FileTooLarge as e:
+                    raise MediaError(str(e))
+                except fatread.FatError:
+                    continue                    # not a readable FAT volume: look at the next partition
+                if data is not None:
+                    return data
+        return None
 
     def parent_disk(self):
         return _parent_disk(os.path.basename(os.path.realpath(self.device)))

@@ -2,7 +2,8 @@
 #!/usr/bin/env python3
 """Install the ouatos ISO inside a QEMU VM, then boot the installed disk.
 
-usage: test_vm.py ISO [--workdir DIR] [--build-dir DIR] [--guest-checks] [--max-used-mib N]
+usage: test_vm.py ISO [--workdir DIR] [--build-dir DIR] [--unattended [--manual-partitions]] [--stick-bus usb|ide]
+                  [--guest-checks] [--max-used-mib N]
 
 Phase 1  QEMU boots the kernel + initramfs that build_iso.py put on the ISO
          (BUILD_DIR/iso/boot/{vmlinuz,initrd.img}) with
@@ -11,6 +12,13 @@ Phase 1  QEMU boots the kernel + initramfs that build_iso.py put on the ISO
          console until it reports success.
          (The default GRUB entry starts the framebuffer GUI, which nothing can
          drive over a serial line; the live /init also prints only to tty1.)
+         With --unattended nothing is driven at all, and the ISO is used the way a
+         user uses it: it is copied to a "USB stick" image, an autoinstall.conf is
+         put into the stick's first partition (the EFI image of the hybrid MBR),
+         and the VM boots the stick with the plain default kernel options. The
+         installer must find the file by itself, install without asking a single
+         question, and power the VM off. --manual-partitions makes the configuration
+         use `partitioning = manual` (ESP, swap, root) instead of erasing the disk.
 Phase 2  The installed disk is patched so its GRUB entries log to ttyS0
          (CI only; the installer itself is not changed), then QEMU boots from
          that disk alone (UEFI firmware, real GRUB) and we wait for a
@@ -21,6 +29,8 @@ Phase 3  (only with --guest-checks) logs in as root on the serial console and
             is reported as an error but does not stop the remaining checks;
          2. runs `node --version`, `pnpm --version` and `llama-server
             --version`; each must exit 0 and print a version number.
+         With --unattended it also checks that the configuration was applied:
+         host name, sudo group of the user, and the password hash, verbatim.
          The exit status is 1 if any check failed.  Results are also written to
          WORKDIR/guest-checks.json and, on GitHub Actions, to the job summary.
 
@@ -44,7 +54,9 @@ import threading
 import time
 import uuid
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 USERNAME, USER_PW, ROOT_PW = "tester", "tester-pw-1", "root-pw-1"
+HOSTNAME = "ouatos-vm"           # only set by the unattended configuration (the text run accepts the default)
 CONSOLE_ARGS = "console=tty0 console=ttyS0,115200n8"   # last console= becomes /dev/console
 BOOT_OK = r"(login:)|(Kernel panic[^\n]*)|(VFS: Unable to mount root[^\n]*)"
 BOOT_TIMEOUT = 300
@@ -158,7 +170,7 @@ class Console:
         self.log.close()
 
 
-def qemu_cmd(firmware, disk, iso, vars_path, kvm, mon, direct=None):
+def qemu_cmd(firmware, disk, iso, vars_path, kvm, mon, direct=None, stick=None, stick_bus="usb"):
     cmd = ["qemu-system-x86_64", "-machine", "q35", "-m", "2048", "-smp", "2",
            "-display", "none", "-serial", "stdio",
            "-monitor", f"unix:{mon},server,nowait",
@@ -170,6 +182,11 @@ def qemu_cmd(firmware, disk, iso, vars_path, kvm, mon, direct=None):
     cmd += ["-drive", f"file={disk},format=raw,if=ide,index=0"]
     if iso:
         cmd += ["-drive", f"file={iso},media=cdrom,format=raw,if=ide,index=1"]
+    if stick and stick_bus == "usb":     # the ISO written to a USB stick, as a user does with dd or a flashing tool
+        cmd += ["-device", "qemu-xhci,id=xhci", "-drive", f"if=none,id=stick,file={stick},format=raw",
+                "-device", "usb-storage,bus=xhci.0,drive=stick"]
+    elif stick:
+        cmd += ["-drive", f"file={stick},format=raw,if=ide,index=1"]
     if direct:
         kernel, initrd, append = direct
         cmd += ["-kernel", kernel, "-initrd", initrd, "-append", append]
@@ -212,6 +229,42 @@ def drive_install(con, scale=1):
                    900 * scale)
     if m.group(2):
         raise RuntimeError(m.group(2))
+
+
+def password_hash(pw):
+    """SHA-512 crypt hash of pw, the form `password_hash` takes in the configuration."""
+    r = subprocess.run(["openssl", "passwd", "-6", "-salt", "vmtestsalt", "-stdin"],
+                       input=pw.encode(), capture_output=True, check=True)
+    return r.stdout.decode().strip()
+
+
+def unattended_config(user_hash, manual=False):
+    """The configuration the unattended run installs from (docs: AUTOINSTALL.md)."""
+    layout = ["partitioning = manual", "partition = new fat32 /boot/efi 512M", "partition = new swap - 512M",
+              "partition = new ext4 / rest"] if manual else ["swap = none"]
+    return "\n".join([
+        "# written by test_vm.py --unattended",
+        "disk = auto",
+        f"hostname = {HOSTNAME}",
+        f"username = {USERNAME}",
+        "fullname = VM Tester",
+        f"password_hash = {user_hash}",       # the user: a hash ...
+        f"root_password = {ROOT_PW}",         # ... and root: plain text, so both paths are used
+        *layout,
+        "finish = poweroff",
+    ]) + "\n"
+
+
+def drive_unattended(con, scale=1):
+    """Wait for the unattended installer (installer/autoinstall.py). It must never ask a question."""
+    m = con.expect(r"(Unattended installation finished: [^\n]*)|(Installation failed:[^\n]*)|"
+                   r"(Unattended installation not started[^\n]*)|(Install on which disk\? \(number\))",
+                   1200 * scale)
+    if m.group(4):
+        raise RuntimeError("the installer asked a question: it did not start in unattended mode")
+    if m.group(2) or m.group(3):
+        raise RuntimeError(m.group(2) or m.group(3))
+    print(m.group(1))
 
 
 def patch_installed_disk(disk):
@@ -327,6 +380,34 @@ def guest_checks(con, args, scale, workdir):
             annotate("error", "Memory budget exceeded",
                      f"the installed system uses {used_mib:.0f} MiB, the limit is {args.max_used_mib} MiB; continuing with the remaining checks")
 
+        # ---- the unattended configuration must have been applied
+        if args.unattended:
+            for name, cmd, pattern in (
+                    ("hostname", "hostname", r"(?m)^%s$" % re.escape(HOSTNAME)),
+                    ("sudo group", f"id -nG {USERNAME}", r"(?m)(^|\s)sudo(\s|$)"),
+                    ("password hash", f"getent shadow {USERNAME} | cut -d: -f2", r"(?m)^%s$" % re.escape(args.user_hash))):
+                rc, out = guest_run(con, cmd, 60 * scale)
+                good = rc == 0 and re.search(pattern, out) is not None
+                shown = out.splitlines()[0] if out else "(no output)"
+                print(f"unattended config: {name}: {shown}: " + ("OK" if good else "WRONG"))
+                rows.append({"check": f"config: {name}", "value": shown, "ok": good})
+                if not good:
+                    ok = False
+                    annotate("error", f"Unattended configuration not applied: {name}", f"`{cmd}` printed {out!r}")
+            if args.manual_partitions:
+                for name, cmd, pattern in (
+                        ("EFI partition is partition 1", "findmnt -n -o SOURCE /boot/efi", r"(?m)^/dev/\S*1$"),
+                        ("swap partition is active", "cat /proc/swaps", r"(?m)^/dev/\S*2\s"),
+                        ("root is partition 3", "findmnt -n -o SOURCE /", r"(?m)^/dev/\S*3$")):
+                    rc, out = guest_run(con, cmd, 60 * scale)
+                    good = rc == 0 and re.search(pattern, out) is not None
+                    shown = out.splitlines()[-1] if out else "(no output)"
+                    print(f"manual partitioning: {name}: {shown}: " + ("OK" if good else "WRONG"))
+                    rows.append({"check": f"partitions: {name}", "value": shown, "ok": good})
+                    if not good:
+                        ok = False
+                        annotate("error", f"Manual partitioning not applied: {name}", f"`{cmd}` printed {out!r}")
+
         # ---- let NetworkManager obtain DNS from the active connection's DHCP lease
         # QEMU user networking supplies DHCP and a DNS forwarder (normally 10.0.2.3).
         # Clear any hard-coded DNS servers so the guest uses the DNS servers advertised
@@ -425,6 +506,13 @@ def main():
     ap.add_argument("--build-dir", default="/tmp/ouatos-build",
                     help="build_iso.py work dir (holds iso/boot/vmlinuz and initrd.img)")
     ap.add_argument("--disk-size-gb", type=int, default=8)
+    ap.add_argument("--unattended", action="store_true",
+                    help="boot a USB stick image that has autoinstall.conf in its EFI partition and install without "
+                         "answering anything (needs openssl; see AUTOINSTALL.md)")
+    ap.add_argument("--manual-partitions", action="store_true",
+                    help="with --unattended: partitioning = manual (EFI 512M, swap 512M, ext4 root = the rest)")
+    ap.add_argument("--stick-bus", choices=("usb", "ide"), default="usb",
+                    help="with --unattended: how the stick image is attached (default usb: xhci + usb-storage)")
     ap.add_argument("--guest-checks", action="store_true",
                     help="after booting the installed system: memory budget and node/pnpm/llama-server versions")
     ap.add_argument("--max-used-mib", type=int, default=DEFAULT_MAX_USED_MIB,
@@ -445,6 +533,16 @@ def main():
     install_log = os.path.join(args.workdir, "install.log")
     boot_log = os.path.join(args.workdir, "boot.log")
 
+    args.stick = args.user_hash = None
+    if args.unattended:
+        import fatadd                       # tests/fatadd.py: puts a file into the stick's EFI partition, as a file manager would
+        args.user_hash = password_hash(USER_PW)
+        args.stick = os.path.join(args.workdir, "stick.img")
+        shutil.copyfile(args.iso, args.stick)
+        fatadd.add_file_to_esp(args.stick, "autoinstall.conf",
+                               unattended_config(args.user_hash, args.manual_partitions).encode())
+        print(f"USB stick image with autoinstall.conf in its EFI partition: {args.stick}")
+
     with open(disk, "wb") as f:
         f.truncate(args.disk_size_gb << 30)
     shutil.copy(OVMF_VARS, vars_path)
@@ -455,30 +553,33 @@ def main():
     try:
         return run(args, disk, vars_path, mon, install_log, boot_log, kernel, initrd, kvm, scale)
     finally:
-        try:
-            os.remove(disk)
-        except OSError:
-            pass
+        for leftover in (disk, args.stick):
+            try:
+                os.remove(leftover)
+            except (OSError, TypeError):
+                pass
 
 
 def run(args, disk, vars_path, mon, install_log, boot_log, kernel, initrd, kvm, scale):
     fw = "uefi"
 
     # ---- phase 1: install (text frontend over serial)
-    print(f"[{fw}] phase 1: install")
-    append = f"quiet loglevel=3 ouatos.text=1 {CONSOLE_ARGS}"
+    print(f"[{fw}] phase 1: install" + (" (unattended)" if args.unattended else ""))
+    # unattended: the default kernel options, as the default boot entry has them; the installer finds autoinstall.conf itself
+    append = f"quiet loglevel=3 {'' if args.unattended else 'ouatos.text=1'} {CONSOLE_ARGS}"
     if os.path.exists(mon):
         os.unlink(mon)
-    con = Console(qemu_cmd(fw, disk, args.iso, vars_path, kvm, mon, (kernel, initrd, append)),
-                  install_log, mon)
+    cmd = qemu_cmd(fw, disk, None if args.unattended else args.iso, vars_path, kvm, mon, (kernel, initrd, append),
+                   args.stick, args.stick_bus)
+    con = Console(cmd, install_log, mon)
     try:
-        drive_install(con, scale)
+        (drive_unattended if args.unattended else drive_install)(con, scale)
     except (TimeoutError, EOFError, RuntimeError) as e:
         print(f"FAIL install: {e}\n--- last serial output ---\n{tail(install_log)}")
         con.screenshot(os.path.join(args.workdir, "install.png"))
         con.stop()
         return 1
-    con.stop(grace=60)       # the installer reboots; -no-reboot makes QEMU exit
+    con.stop(grace=60)       # the installer reboots (unattended: powers off); -no-reboot makes QEMU exit
 
     with open(disk, "rb") as f:
         sig = f.read(512)[510:512]

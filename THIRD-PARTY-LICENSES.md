@@ -1,4 +1,4 @@
-# Third-party notices
+# Third-Party Licenses
 
 Notices for executable files and libraries shipped
 

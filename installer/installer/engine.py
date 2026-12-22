@@ -407,6 +407,13 @@ def check_password(pw, pw2=None):
     return ''
 
 
+def check_hash(h):
+    """A crypt(3) password hash such as $6$salt$digest or $y$j9T$salt$digest (what `openssl passwd -6` prints)."""
+    if not re.fullmatch(r'\$[0-9a-z]{1,10}\$[A-Za-z0-9./$=,+-]{4,}', h or '') or len(h) > 256:
+        return 'The password hash is not a crypt hash (it must look like $6$salt$digest).'
+    return ''
+
+
 def clean_fullname(s):
     return re.sub(r'[:,=\\\x00-\x1f\x7f]', '', s).strip()[:60]
 
@@ -762,12 +769,28 @@ class Chroot:
 # ---------------------------------------------------------------------------
 class Config:
     def __init__(self, disk, hostname, username, fullname, password, swap_bytes=0, root_password=None,
-                 skip_nonfree_firmware=False, plan=None):
+                 skip_nonfree_firmware=False, plan=None, password_hash=None, root_password_hash=None):
         self.disk, self.hostname, self.username = disk, hostname, username
         self.fullname, self.password, self.swap_bytes = fullname, password, swap_bytes
         self.root_password = root_password          # None = leave the root account locked
+        # the unattended installer may give crypt hashes instead (then `password` / `root_password` stay None)
+        self.password_hash, self.root_password_hash = password_hash, root_password_hash
         self.skip_nonfree_firmware = skip_nonfree_firmware  # True = do not install the bundled non-free firmware
         self.plan = plan            # diskmgr.Plan from the partition editor; None = erase the disk and lay it out automatically
+
+
+def password_batches(cfg):
+    """chpasswd input for the new system: (plain 'user:password' lines, crypt-hash lines for `chpasswd -e`)."""
+    plain, hashed = '', ''
+    if cfg.password_hash is not None:
+        hashed += '%s:%s\n' % (cfg.username, cfg.password_hash)
+    else:
+        plain += '%s:%s\n' % (cfg.username, cfg.password)
+    if cfg.root_password_hash is not None:
+        hashed += 'root:%s\n' % cfg.root_password_hash
+    elif cfg.root_password is not None:
+        plain += 'root:%s\n' % cfg.root_password
+    return plain, hashed
 
 
 STEPS = [
@@ -889,9 +912,13 @@ class Installer:
             error = check_username(self.cfg.username, self.info['system_users'], self.info['system_groups'])
             if error:
                 raise InstallError(error)
-            error = check_hostname(self.cfg.hostname) or check_password(self.cfg.password)
+            error = check_hostname(self.cfg.hostname)
+            error = error or (check_hash(self.cfg.password_hash) if self.cfg.password_hash is not None
+                              else check_password(self.cfg.password))
             if self.cfg.root_password is not None:
                 error = error or check_password(self.cfg.root_password)
+            if self.cfg.root_password_hash is not None:
+                error = error or check_hash(self.cfg.root_password_hash)
             if error:
                 raise InstallError(error)
             if not self.env.media.exists():
@@ -1328,11 +1355,12 @@ class Installer:
         if fn:
             cmd += ['-c', fn]
         self.ch.run(cmd + [cfg.username], what='Creating the user account')
-        creds = '%s:%s\n' % (cfg.username, cfg.password)
-        if cfg.root_password is not None:
-            creds += 'root:%s\n' % cfg.root_password
+        creds, hashed = password_batches(cfg)
         self.progress(3, 0.7, 'Setting passwords')
-        self.ch.run(['/usr/sbin/chpasswd'], input=creds.encode(), what='Setting the passwords')
+        if creds:
+            self.ch.run(['/usr/sbin/chpasswd'], input=creds.encode(), what='Setting the passwords')
+        if hashed:
+            self.ch.run(['/usr/sbin/chpasswd', '-e'], input=hashed.encode(), what='Setting the passwords')
         if os.path.exists(policy.tpath(tgt, 'usr/bin/dpkg', follow=True)):
             # smoke test: dpkg must be able to open its database and take its lock (output goes to the install log)
             for cmd in (['/usr/bin/dpkg', '--print-architecture'], ['/usr/bin/dpkg', '--audit'],
