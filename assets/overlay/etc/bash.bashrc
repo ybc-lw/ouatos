@@ -58,5 +58,14 @@ if [ -x /usr/lib/command-not-found -o -x /usr/share/command-not-found/command-no
 fi
 
 # Use pnpm as the default npm-compatible package manager
-alias npm='pnpm'
+npm() {
+    if [[ "$1" == "uninstall" ]]; then
+        shift
+        pnpm remove "$@"
+    else
+        pnpm "$@"
+    fi
+}
+
 alias npx='pnpx'
+
