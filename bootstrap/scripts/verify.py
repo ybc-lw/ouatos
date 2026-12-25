@@ -1,5 +1,5 @@
 
-"""Script `verify`: the build's own smoke checks (torch, llama.cpp, tool versions)."""
+"""Script `verify`: the build's own smoke checks (torch, llama-cpp-python, tool versions)."""
 from __future__ import annotations
 
 import re
@@ -111,16 +111,38 @@ print(
 '''
 
 
+LLAMA_CHECK = r'''
+import re
+import sys
+import llama_cpp
+
+llm = llama_cpp.Llama(
+    model_path=sys.argv[1],
+    n_ctx=0,
+    n_threads=1,
+    verbose=False,
+)
+result = llm.create_chat_completion(
+    messages=[{"role": "user", "content": "Hello"}],
+    max_tokens=16,
+    temperature=0,
+)
+output = result["choices"][0]["message"]["content"] or ""
+print(output)
+
+if not re.search(r"^I don[\u2019']t know\b", output, re.MULTILINE):
+    sys.exit(
+        f"llama-cpp-python inference produced unexpected output: {output!r}"
+    )
+
+print(f"llama-cpp-python {llama_cpp.__version__}: inference ok")
+'''
+
+
 # (display name, command, regex that must match the output)
 VERSION_CHECKS = [
     ("node", ["node", "--version"], r"^v\d+\.\d+\.\d+"),
     ("pnpm", ["pnpm", "--version"], r"^\d+\.\d+\.\d+"),
-    # llama-server prints "version: <build> (<commit>)", usually on stderr.
-    (
-        "llama-server",
-        ["llama-server", "--version"],
-        r"version\W{0,3}v?\d+|\d+\.\d+\.\d+",
-    ),
 ]
 
 
@@ -152,28 +174,14 @@ def step_test_llama(opts: Options) -> None:
     shutil.copyfile(model, stage)
 
     try:
-        _, output = chroot_run([
-            "llama-completion",
-            "-m", f"/tmp/{LLAMA_TEST_MODEL}",
-            "-t", "1",
-            "-p", "Hello",
-            "-n", "16",
-            "--temp", "0",
-            "--no-display-prompt",
-            "--jinja",
-            "-st",
+        chroot_run([
+            "python3",
+            "-c",
+            LLAMA_CHECK,
+            f"/tmp/{LLAMA_TEST_MODEL}",
         ])
     finally:
         remove_path(stage)
-
-    if not re.search(
-        r"^I don[\u2019']t know\b",
-        output,
-        re.MULTILINE,
-    ):
-        raise BuildError("llama.cpp inference produced unexpected output")
-
-    log("llama.cpp: inference ok")
 
 
 def step_check_versions(opts: Options) -> None:
@@ -201,7 +209,7 @@ def check_llama_model() -> None:
 
 SCRIPT = Script(
     name="verify",
-    summary="torch and llama.cpp inference, node/pnpm/llama-server versions",
+    summary="torch and llama-cpp-python inference, node/pnpm versions",
     steps=[
         Step(
             "check-pip-imports",
@@ -217,14 +225,14 @@ SCRIPT = Script(
         ),
         Step(
             "test-llama",
-            "run a llama.cpp inference test",
+            "run a llama-cpp-python inference test",
             step_test_llama,
             needs_chroot=True,
             check=check_llama_model,
         ),
         Step(
             "check-versions",
-            "check node, pnpm and llama-server versions",
+            "check node and pnpm versions",
             step_check_versions,
             needs_chroot=True,
         ),

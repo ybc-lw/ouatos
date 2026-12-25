@@ -207,7 +207,7 @@ write the file: [AUTOINSTALL.md](AUTOINSTALL.md).
                          stick" image with an `autoinstall.conf` in its EFI partition, installs from it without answering
                          anything (`--manual-partitions`: manual layout) and checks that the configuration was applied;
                          `--guest-checks` also checks the memory
-                         budget and the node / pnpm / llama-server versions inside the installed system)
+                         budget and the node / pnpm versions inside the installed system)
 
 ## What the OS image archive must contain
 Because the installer fixes nothing, the archive has to be right when it is made:

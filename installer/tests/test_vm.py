@@ -27,8 +27,8 @@ Phase 3  (only with --guest-checks) logs in as root on the serial console and
          1. reads /proc/meminfo: the whole system (MemTotal - MemAvailable)
             must use less than --max-used-mib MiB (default 500); exceeding it
             is reported as an error but does not stop the remaining checks;
-         2. runs `node --version`, `pnpm --version` and `llama-server
-            --version`; each must exit 0 and print a version number.
+         2. runs `node --version` and `pnpm --version`; each must exit 0 and
+            print a version number.
          With --unattended it also checks that the configuration was applied:
          host name, sudo group of the user, and the password hash, verbatim.
          The exit status is 1 if any check failed.  Results are also written to
@@ -66,7 +66,6 @@ SETTLE_SECONDS = 20          # let the boot finish before the memory is read
 VERSION_CHECKS = [
     ("node", "node --version", r"(?m)^v\d+\.\d+\.\d+"),
     ("pnpm", "pnpm --version", r"(?m)^\d+\.\d+\.\d+"),
-    ("llama-server", "llama-server --version", r"(?i)version\W{0,3}v?\d+|\d+\.\d+\.\d+"),
 ]
 
 OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
@@ -514,7 +513,7 @@ def main():
     ap.add_argument("--stick-bus", choices=("usb", "ide"), default="usb",
                     help="with --unattended: how the stick image is attached (default usb: xhci + usb-storage)")
     ap.add_argument("--guest-checks", action="store_true",
-                    help="after booting the installed system: memory budget and node/pnpm/llama-server versions")
+                    help="after booting the installed system: memory budget and node/pnpm versions")
     ap.add_argument("--max-used-mib", type=int, default=DEFAULT_MAX_USED_MIB,
                     help="memory budget for --guest-checks (default: %(default)s)")
     args = ap.parse_args()

@@ -1,4 +1,3 @@
-
 name: ci
 
 on:
@@ -103,7 +102,7 @@ jobs:
       - name: Install in QEMU and check the installed system
         # Installs the iso into a virtual disk, boots the installed system and, over the serial console, reads
         # /proc/meminfo (the whole system must use < 500 MiB: an error is reported but the remaining checks still
-        # run) and runs node --version, pnpm --version and llama-server --version.  The step fails at the end if
+        # run) and runs node --version and pnpm --version.  The step fails at the end if
         # any check failed; later steps (artifact uploads) run regardless.
         run: |
           iso=$(ls ouatos-*-installer-amd64.iso)

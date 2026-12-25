@@ -12,7 +12,6 @@ The current system image includes the following software and components:
 
 - **APT (Debian Sources) and dpkg**
 - **Git**
-- **llama.cpp**
 - **Node.js and pnpm**
 - **OpenBLAS**
 - **OpenSSH Server**
@@ -23,6 +22,7 @@ The current system image includes the following software and components:
   - bitsandbytes
   - GGUF
   - Hugging Face Hub
+  - llama-cpp-python
   - NumPy
   - Safetensors
   - Transformers

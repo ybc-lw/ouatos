@@ -48,8 +48,8 @@ that is `slim`, `verify` and `finalize`), which is what you want after anything 
     top-level modules can be imported (skipped if the list is empty). The list is `PIP_PACKAGES` plus the wheel-installed
     `torch` and `bitsandbytes`.
   * `test-torch` – a small torch inference run, compared with a reference computation.
-  * `test-llama` – runs `llama-completion` on the test model `ouatlm-Q4_K_M.gguf` and checks the output.
-  * `check-versions` – `node`, `pnpm` and `llama-server` must print a version number.
+  * `test-llama` – runs `llama-cpp-python` on the test model `ouatlm-Q4_K_M.gguf` and checks the output.
+  * `check-versions` – `node` and `pnpm` must print a version number.
 * **`finalize`** – removes the OpenSSH host keys and `etc/machine-id` / `var/lib/dbus/machine-id`, empties `sys`, `dev`,
   `proc`, `tmp`, `var/tmp`, `var/cache`, `var/log` and `var/lib/apt/lists` (the directories themselves stay), and finally
   removes every `.cache` directory (anything `verify` generated) along with every `.DS_Store`, `._*` and
