@@ -1,7 +1,7 @@
 """Raw ISO access: find the medium by label, locate + hash the payload, survive a missing Rock Ridge."""
 import hashlib, os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer'), HERE]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer'), HERE]
 import media, isocheck, engine
 ISO, TAR = sys.argv[1], sys.argv[2]
 res = []

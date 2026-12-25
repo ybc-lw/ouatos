@@ -7,7 +7,7 @@ from pathlib import Path
 BUILD_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BUILD_DIR.parent
 ASSETS = PROJECT_ROOT / "assets"
-RESOURCES = ASSETS / "resources"      # torch*.whl, llama test model
+RESOURCES = ASSETS / "resources"      # torch*.whl, llama test model (tests/test_rootfs.py)
 OVERLAY = ASSETS / "overlay"          # filesystem overlays: etc/, usr/
 ROOTFS = PROJECT_ROOT / "rootfs"      # generated output
 
@@ -23,13 +23,6 @@ PIP_PACKAGES = [
     "safetensors",
     "tokenizers",
     "transformers",
-]
-
-# Packages verified in check-pip-imports (includes wheel-installed packages).
-PIP_IMPORT_PACKAGES = [
-    *PIP_PACKAGES,
-    "torch",
-    "bitsandbytes",
 ]
 
 # Progress lives inside the __pycache__ folder in the project root.
@@ -62,5 +55,3 @@ APT_OPTIONS = [
     "-o", "Dpkg::Options::=--force-confdef",
     "-o", "Dpkg::Options::=--force-confold",
 ]
-
-LLAMA_TEST_MODEL = "ouatlm-Q4_K_M.gguf"

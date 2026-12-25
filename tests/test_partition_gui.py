@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer'), HERE]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer'), HERE]
 import diskmgr
 import engine
 import fbgui
@@ -44,7 +44,7 @@ class Base(unittest.TestCase):
 
     def setUp(self):
         self.scr = fbgui.Screen.virtual(self.W, self.H)
-        fonts = fbgui.FontSet(os.path.join(HERE, '..', 'installer', 'font.bin'))
+        fonts = fbgui.FontSet(os.path.join(HERE, '..', 'installer', 'installer', 'font.bin'))
         scale = max([s for s in fbgui.SCALES if self.W >= 800 * s and self.H >= 560 * s] or [1.0])
         info = engine.load_media_info('/tmp/fakemedia')
         info['installed_bytes'] = 300 * MiB

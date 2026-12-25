@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / 'installer'
 sys.path[:0] = [str(ROOT / 'installer'), str(ROOT / 'build')]
 import engine
 spec = importlib.util.spec_from_file_location('build_iso', ROOT / 'build_iso.py')

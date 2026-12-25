@@ -1361,13 +1361,6 @@ class Installer:
             self.ch.run(['/usr/sbin/chpasswd'], input=creds.encode(), what='Setting the passwords')
         if hashed:
             self.ch.run(['/usr/sbin/chpasswd', '-e'], input=hashed.encode(), what='Setting the passwords')
-        if os.path.exists(policy.tpath(tgt, 'usr/bin/dpkg', follow=True)):
-            # smoke test: dpkg must be able to open its database and take its lock (output goes to the install log)
-            for cmd in (['/usr/bin/dpkg', '--print-architecture'], ['/usr/bin/dpkg', '--audit'],
-                        ['/usr/bin/dpkg-query', '-W', '-f=${Package} ${Version}\\n', 'dpkg']):
-                r = self.ch.run(cmd, check=False)
-                if r.returncode != 0:
-                    log('WARNING: %s exited with status %d' % (' '.join(cmd), r.returncode))
         if cfg.skip_nonfree_firmware:
             log('network firmware: skipped (the user chose not to install non-free firmware)')
         else:

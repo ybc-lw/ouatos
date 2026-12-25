@@ -5,7 +5,7 @@ and directories alone."""
 import ast, os, re, shutil, stat, sys, types
 from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer')]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer')]
 import engine, policy
 res = []
 def check(c, m): print(('  PASS  ' if c else '  FAIL  ') + m); res.append(bool(c))
@@ -20,12 +20,12 @@ def snap(top):
     return out
 
 # ---- the module no longer contains anything that builds directories or sets owners / modes ----
-src = open(os.path.join(HERE, '..', 'installer', 'policy.py')).read()
+src = open(os.path.join(HERE, '..', 'installer', 'installer', 'policy.py')).read()
 check(not re.search(r'\bos\.(chown|lchown|chmod|mkdir|makedirs)\(', src), 'policy.py makes no chown / chmod / mkdir call')
 for gone in ('ensure_standard_dirs', 'repair_dir_modes', 'fix_special_dirs', 'enforce_root_ownership', 'apply_baseline_permissions',
              'repair_dpkg', 'standard_dir_conflicts', 'apply_special_owners', 'verify_policy', 'verify_dpkg', 'special_owners'):
     check(not hasattr(policy, gone), 'policy.%s is gone' % gone)
-calls = [(n.lineno, ast.unparse(n.func)) for n in ast.walk(ast.parse(open(os.path.join(HERE, '..', 'installer', 'engine.py')).read()))
+calls = [(n.lineno, ast.unparse(n.func)) for n in ast.walk(ast.parse(open(os.path.join(HERE, '..', 'installer', 'installer', 'engine.py')).read()))
          if isinstance(n, ast.Call) and ast.unparse(n.func) in ('os.chown', 'os.lchown', 'os.chmod', 'os.mkdir', 'os.makedirs')]
 check([c for _, c in calls] == ['os.makedirs'], 'engine.py: no chown/chmod; the only makedirs is the live mount point of the target (%s)' % calls)
 

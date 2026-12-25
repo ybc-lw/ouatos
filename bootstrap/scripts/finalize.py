@@ -56,6 +56,14 @@ def step_purge_dirs(opts: Options) -> None:
         delete_children(ROOTFS / rel)
 
 
+def step_create_mount_points(opts: Options) -> None:
+    """Create boot/efi: fstab mounts the EFI system partition there, and the installer creates no directories."""
+    target = ROOTFS / "boot" / "efi"
+    if (ROOTFS / "boot").is_symlink() or target.is_symlink():
+        raise BuildError("boot/efi must be a real directory inside rootfs, not behind a symlink")
+    target.mkdir(exist_ok=True)
+
+
 def _is_junk_file(name: str) -> bool:
     """macOS / Windows leftovers: .DS_Store, AppleDouble ._* files, *Zone.Identifier streams."""
     return name == ".DS_Store" or name.startswith("._") or name.endswith("Zone.Identifier")
@@ -88,12 +96,13 @@ def step_purge_cache_and_junk(opts: Options) -> None:
 
 SCRIPT = Script(
     name="finalize",
-    summary="openssh host keys, machine-id, runtime directories, .cache and junk files",
+    summary="openssh host keys, machine-id, runtime directories, mount points, .cache and junk files",
     steps=[
         Step("remove-openssh-host-keys", "remove generated OpenSSH host keys", step_remove_openssh_host_keys),
         Step("remove-machine-id", "remove etc/machine-id and var/lib/dbus/machine-id", step_remove_machine_id),
         Step("purge-dirs", "empty sys, dev, proc, tmp, var/tmp, var/cache, var/log, var/lib/apt/lists",
              step_purge_dirs),
+        Step("create-mount-points", "create boot/efi", step_create_mount_points),
         Step("purge-cache-and-junk",
              "remove .cache directories and .DS_Store, ._* and *Zone.Identifier files in rootfs",
              step_purge_cache_and_junk),

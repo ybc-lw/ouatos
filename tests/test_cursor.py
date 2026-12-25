@@ -1,7 +1,7 @@
 """Pointer behaviour: flicker-free flush, repair, clamping, touchpad contact handling."""
 import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer'), HERE]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer'), HERE]
 import fbgui, engine, installer
 from fbgui import EvdevInput, _Dev, _EV
 res = []
@@ -15,7 +15,7 @@ class Sink(bytearray):
 
 W, H = 1024, 768
 scr = fbgui.Screen.virtual(W, H); scr.sink = Sink(len(scr.buf)); scr.cursor_enabled = True
-fonts = fbgui.FontSet(os.path.join(HERE, '..', 'installer', 'font.bin'))
+fonts = fbgui.FontSet(os.path.join(HERE, '..', 'installer', 'installer', 'font.bin'))
 info = engine.load_media_info('/tmp/fakemedia'); env = engine.Env(media='/tmp/fakemedia')
 wiz = installer.Wizard(scr, fonts, 1.25, env, info, disks_fn=lambda: [], power_fn=lambda a: None)
 bpp, white = scr.bpp, scr.pix((255, 255, 255))

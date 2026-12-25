@@ -42,7 +42,8 @@ jobs:
       - name: Install dependencies
         # python3-pil + fonts-dejavu-core: glyph atlas; e2fsprogs: mke2fs bundled into the installer;
         # filesystem tools: optional file systems supported by the partition editor;
-        # initramfs-tools-core: lsinitramfs; qemu-system-x86 + ovmf: the installation test (UEFI firmware).
+        # initramfs-tools-core: lsinitramfs; qemu-system-x86 + ovmf: the installation tests (UEFI firmware);
+        # openssl: the password hash of the unattended installation test.
         # bootstrap/build.py itself runs in a debian trixie container, see the next step.
         run: |
           sudo apt-get update
@@ -52,20 +53,16 @@ jobs:
             btrfs-progs xfsprogs ntfs-3g exfatprogs f2fs-tools \
             dosfstools fatresize busybox-static \
             initramfs-tools-core \
-            qemu-system-x86 ovmf
+            qemu-system-x86 ovmf openssl
           if [ -e /dev/kvm ]; then
             echo "KVM is available"
           else
             echo "::warning title=no KVM::/dev/kvm is missing, QEMU will use software emulation (slow)"
           fi
 
-      - name: Test partition editor and filesystem tools
-        run: |
-          cd installer/tests
-          sudo python3 -m unittest -v \
-            test_diskmgr \
-            test_partition_gui \
-            test_bundle
+      - name: Unit tests
+        # Everything that needs no built artifact, before the long build.  Root: loop devices, chroot, chown.
+        run: sudo python3 tests/run.py unit
 
       - name: Build the rootfs (bootstrap/build.py)
         # debootstrap needs a current debian keyring for trixie, so bootstrap/build.py runs inside a privileged
@@ -80,6 +77,10 @@ jobs:
           '
           sudo du -sh rootfs
 
+      - name: Test the rootfs (imports, torch and llama.cpp inference, node / pnpm, slimming)
+        # Runs on a throw-away overlay: rootfs/ is packaged exactly as the build left it.
+        run: sudo python3 tests/run.py rootfs
+
       - name: Package rootfs.tar.zst
         # Keep owners, modes and xattrs: the installer fixes none of them.
         run: |
@@ -93,21 +94,45 @@ jobs:
           df -h /
 
       - name: Build the installer iso (installer/build_iso.py)
+        id: iso
         # Without an output argument the file is named ouatos-<VERSION_ID>-installer-amd64.iso.
         run: |
           sudo python3 installer/build_iso.py rootfs.tar.zst
-          rm -f rootfs.tar.zst
           ls -lh ouatos-*-installer-amd64.iso
 
+      - name: Test the iso, its live system and the installer engine
+        # ISO structure, raw media access, live boot path, installs onto loop disks (with and without the live tree).
+        run: |
+          iso=$(ls ouatos-*-installer-amd64.iso)
+          sudo python3 tests/run.py image "$iso" rootfs.tar.zst
+
+      - name: Free the space the image tests needed
+        if: ${{ !cancelled() && steps.iso.outcome == 'success' }}
+        # test_vm.py only needs iso/boot/{vmlinuz,initrd.img} of the work directory.
+        run: |
+          sudo rm -rf rootfs.tar.zst /tmp/ouatos-build/rootfs /tmp/ouatos-build/live
+          df -h /
+
       - name: Install in QEMU and check the installed system
+        # Also runs when an image test failed, so one CI run reports both.
+        if: ${{ !cancelled() && steps.iso.outcome == 'success' }}
         # Installs the iso into a virtual disk, boots the installed system and, over the serial console, reads
         # /proc/meminfo (the whole system must use < 500 MiB: an error is reported but the remaining checks still
         # run) and runs node --version and pnpm --version.  The step fails at the end if
         # any check failed; later steps (artifact uploads) run regardless.
         run: |
           iso=$(ls ouatos-*-installer-amd64.iso)
-          sudo -E env "PATH=$PATH" python3 installer/tests/test_vm.py "$iso" \
+          sudo -E env "PATH=$PATH" python3 tests/run.py vm "$iso" \
             --workdir "$RUNNER_TEMP/vmtest" --guest-checks --max-used-mib 500
+
+      - name: Install unattended in QEMU from a USB stick (autoinstall.conf)
+        # Also runs when an earlier test failed.  The installer has to find autoinstall.conf on the stick and install
+        # without a single question; the guest checks then also verify that the configuration was applied.
+        if: ${{ !cancelled() && steps.iso.outcome == 'success' }}
+        run: |
+          iso=$(ls ouatos-*-installer-amd64.iso)
+          sudo -E env "PATH=$PATH" python3 tests/run.py vm "$iso" \
+            --workdir "$RUNNER_TEMP/vmtest-unattended" --unattended --guest-checks --max-used-mib 500
 
       - name: Upload qemu logs
         if: ${{ !cancelled() }}
@@ -116,8 +141,11 @@ jobs:
           name: ouatos-qemu-logs
           path: |
             ${{ runner.temp }}/vmtest/*.log
+            ${{ runner.temp }}/vmtest-unattended/*.log
             ${{ runner.temp }}/vmtest/*.png
+            ${{ runner.temp }}/vmtest-unattended/*.png
             ${{ runner.temp }}/vmtest/guest-checks.json
+            ${{ runner.temp }}/vmtest-unattended/guest-checks.json
           if-no-files-found: ignore
           retention-days: 7
 

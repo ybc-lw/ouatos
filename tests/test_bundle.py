@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'build'), os.path.join(HERE, '..', 'installer')]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'build'), os.path.join(HERE, '..', 'installer', 'installer')]
 import mklive
 
 IS_ROOT = os.geteuid() == 0
@@ -144,7 +144,7 @@ class BundleTests(unittest.TestCase):
     def test_installer_files_include_the_partition_modules(self):
         for f in ('diskmgr.py', 'partui.py', 'engine.py', 'installer.py'):
             self.assertIn(f, mklive.INSTALLER_FILES)
-            self.assertTrue(os.path.exists(os.path.join(HERE, '..', 'installer', f)), f)
+            self.assertTrue(os.path.exists(os.path.join(HERE, '..', 'installer', 'installer', f)), f)
         for m in ('ntfs3', 'btrfs', 'xfs', 'vfat', 'exfat', 'f2fs'):
             self.assertIn(m, mklive.EXTRA_MODULES)
 

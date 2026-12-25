@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-sys.path[:0] = [str(Path(__file__).resolve().parents[1] / d) for d in ('installer', 'build')]
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'installer' / d) for d in ('installer', 'build')]
 import engine
 import fbgui
 import rootfs_info
@@ -79,6 +79,8 @@ class AuditTests(unittest.TestCase):
                 data = b'NAME=ouatos\n#' + b'x'*512
                 entry = tarfile.TarInfo('usr/lib/os-release'); entry.size=len(data)
                 tf.addfile(entry,io.BytesIO(data))
+                kernel = tarfile.TarInfo('boot/vmlinuz-test')
+                tf.addfile(kernel, io.BytesIO())
             archive.write_bytes(engine.zstd_compress(raw.getvalue()))
             self.assertEqual(rootfs_info.make_rootfs_info(archive)['os_release']['NAME'], 'ouatos')
 

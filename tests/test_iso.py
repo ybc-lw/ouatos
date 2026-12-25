@@ -1,6 +1,6 @@
-import hashlib, io, json, os, re, struct, sys
+import hashlib, io, json, os, re, shutil, struct, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, '..', 'installer')]
+sys.path[:0] = [HERE, os.path.join(HERE, '..', 'installer', 'installer')]
 import isocheck, fatcheck
 ISO = sys.argv[1]; TAR = sys.argv[2]
 res = []
@@ -29,6 +29,17 @@ check(re.match(r'(?i)ouatos\b', info_osr.get('NAME', '') or '') is not None and 
       'os-release copied from the OS image (NAME=%r)' % info_osr.get('NAME'))
 cfg = iso.file_bytes('/boot/grub/grub.cfg').decode()
 check("menuentry 'Install ouatos'" in cfg and 'Ouatos' not in cfg and 'OUATOS' not in cfg, 'GRUB menu names derived from os-release, lowercase')
+# syntax of the boot menu, checked by the image's own GRUB (build_iso.py's work dir), else by the host's
+build_root = os.environ.get('OUATOS_TEST_ROOTFS', '/tmp/ouatos-build/rootfs')
+if os.path.exists(os.path.join(build_root, 'usr/bin/grub-script-check')):
+    checker = ['chroot', build_root, '/usr/bin/grub-script-check']
+else:
+    checker = ['grub-script-check'] if shutil.which('grub-script-check') else None
+if checker:
+    r = subprocess.run(checker, input=cfg, capture_output=True, text=True)
+    check(r.returncode == 0, 'grub.cfg passes grub-script-check' + ('' if r.returncode == 0 else ': ' + r.stderr.strip()))
+else:
+    check(False, 'grub-script-check is available (run as root after build_iso.py, or install grub-common)')
 # El Torito
 ent = iso.el_torito()
 check(len(ent) == 1, 'El Torito catalog: validation entry OK, %d boot entry (UEFI only)' % len(ent))

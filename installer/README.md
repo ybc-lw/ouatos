@@ -12,16 +12,6 @@ isofs driver, Rock Ridge, blkid or udev. If the medium cannot be found, /init pr
 
 ## Building
 
-```bash
-sudo python3 build_iso.py rootfs.tar.zst [OUTPUT.iso] [--work DIR]
-```
-
-Without `OUTPUT.iso` the file is written to the current directory as
-
-```bash
-ouatos-<VERSION_ID>-installer-amd64.iso
-```
-
 where `VERSION_ID` is read from the image's `/etc/os-release` (resolved inside the image, so an absolute symlink never
 reads the build host's file; `/usr/lib/os-release` is used only if `/etc/os-release` does not exist). If the file has no
 `VERSION_ID` the build stops and asks for an explicit `OUTPUT.iso`. Characters other than letters, digits and `._+-` in
@@ -43,13 +33,6 @@ directories (the build host's own apt configuration is never touched; the signat
 `debian-archive-keyring.gpg`). The packages are `firmware-realtek firmware-iwlwifi firmware-atheros firmware-brcm80211
 firmware-bnx2 firmware-bnx2x firmware-qlogic firmware-netronome firmware-misc-nonfree` (`DEFAULT_PACKAGES`; change with
 `--firmware-pkgs`). A missing package stops the build; a package that no network driver of the image's kernel uses is left out.
-
-```bash
-sudo python3 build_iso.py rootfs.tar.zst                          # download from deb.debian.org
-sudo python3 build_iso.py rootfs.tar.zst --firmware-suite trixie --firmware-mirror http://mirror.example/debian
-sudo python3 build_iso.py rootfs.tar.zst --firmware-dir ./debs    # use .deb files you fetched yourself (offline build)
-sudo python3 build_iso.py rootfs.tar.zst --no-firmware            # no firmware on the ISO
-```
 
 Which adapter needs which package is **not typed in anywhere**: it is derived from the image's kernel. For every driver under
 `kernel/drivers/net/` the firmware files it asks for (`firmware=` in the module's `.modinfo`, including the modules it
@@ -105,7 +88,6 @@ Welcome → Disk → Partitions → Computer name (default `ouatos`) → Root pa
   is created with the installer's umask, 0644; an existing regular file would be rewritten in place and keep its owner and
   mode) and links `/var/lib/dbus/machine-id` to it.
 * Generates a fresh set of OpenSSH host keys (`ssh-keygen -A` in the chroot): the image ships none.
-* After the accounts exist, a `dpkg --audit` smoke test runs in the chroot (result in the install log only).
 * Installs GRUB for UEFI: `EFI/BOOT/BOOTX64.EFI` + `EFI/ouatos/grubx64.efi` + NVRAM entry; the GRUB modules go to
   `/boot/grub/x86_64-efi`.
 * **Kernel command line.** `/etc/default/grub` has `GRUB_CMDLINE_LINUX_DEFAULT` with `quiet loglevel=7 ignore_loglevel
@@ -192,22 +174,9 @@ write the file: [AUTOINSTALL.md](AUTOINSTALL.md).
                          `policy.py` (safe paths into the target, machine-id), `autoinstall.py` (unattended installation:
                          configuration parser, disk choice, manual partitions, runner), `fatread.py` (read-only FAT
                          reader for the configuration file on the stick)
-* `tests/`             – `test_firmware.py` (offline: real .deb files, fake kernel modules, stub apt, recorded chroot),
-                         `test_diskmgr.py` (GPT round trips, edit rules, and a real loop-disk run that shrinks NTFS and ext4 with
-                         data in them, keeps others bit-for-bit and creates seven new file systems), `test_partition_gui.py`
-                         (the manual screens driven by mouse and keyboard, the text editor), `test_bundle.py` (every bundled tool
-                         runs from an otherwise empty chroot),
-                         FAT / GPT / ISO validators, end-to-end engine test on a loop disk, GUI + input tests,
-                         `test_autoinstall.py` (unattended installation: parser, disk choice, manual plans, runner,
-                         start-up detection, boot menu; the configuration file is put into the EFI partition of a real
-                         hybrid ISO and read back through the real media code, with `fatadd.py` writing it and
-                         `fatcheck.py` validating the FAT), `fatadd.py` (test helper: add a long-named file to a FAT
-                         volume),
-                         `test_vm.py` (QEMU: install the ISO, boot the result; `--unattended` copies the ISO to a "USB
-                         stick" image with an `autoinstall.conf` in its EFI partition, installs from it without answering
-                         anything (`--manual-partitions`: manual layout) and checks that the configuration was applied;
-                         `--guest-checks` also checks the memory
-                         budget and the node / pnpm versions inside the installed system)
+
+The tests live in [`../tests/`](../tests/README.md). `build_iso.py` only builds: the syntax check of the boot menu
+(`grub-script-check`) and the `dpkg` check of the installed system are tests there.
 
 ## What the OS image archive must contain
 Because the installer fixes nothing, the archive has to be right when it is made:
@@ -258,6 +227,6 @@ Absolute symlinks in the OS image (`/var/run -> /run`, ...) mean something diffe
 machine running the installer. All access to the target therefore goes through `policy.tpath(root, rel, follow=False)`,
 which resolves every directory component *inside* the target root (absolute links are re-rooted, `..` cannot leave it,
 loops raise `ELOOP`) and does not follow the last component unless asked to. `Chroot` refuses to mount over a
-symlink or a non-directory, and checks all four mount points before mounting any. `tests/test_policy.py` builds a
+symlink or a non-directory, and checks all four mount points before mounting any. `../tests/test_policy.py` builds a
 target full of absolute links into a simulated host and asserts that the host is byte-for-byte unchanged, and that
 `engine.py` calls no `chown`/`chmod`/`mkdir` while configuring the system.

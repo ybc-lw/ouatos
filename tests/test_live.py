@@ -13,13 +13,13 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer'), HERE, os.path.join(HERE, '..', 'build')]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer'), HERE, os.path.join(HERE, '..', 'installer', 'build')]
 import fatcheck
 import gptcheck
 import media as installer_media
 from rootfs_info import make_rootfs_info
 
-LIVE = os.environ.get('OUATOS_TEST_LIVE', '/tmp/ouatos-builder/live')
+LIVE = os.environ.get('OUATOS_TEST_LIVE', '/tmp/ouatos-build/live')
 TAR = os.environ.get('OUATOS_TEST_TAR', '/tmp/ouatos-rootfs.tar.zst')
 ISO = os.environ.get('OUATOS_TEST_ISO')
 results = []
@@ -126,7 +126,9 @@ def _run_installs(medium, work):
         img = '%s/uefi.img' % work
         if os.path.exists(img):
             os.unlink(img)
-        open(img, 'wb').truncate(6 << 30)
+        with open(os.path.join(medium, 'ouatos/rootfsinfo.json')) as f:
+            installed = json.load(f)['installed_bytes']
+        open(img, 'wb').truncate(max(6 << 30, installed * 13 // 10 + (3 << 30)))
         print('\n================ LIVE-TREE UEFI install ================')
         r = subprocess.run(['chroot', LIVE, '/usr/bin/python3', inner_work + '/inner.py', inner_work], capture_output=True, text=True)
         print(r.stdout[-1800:])

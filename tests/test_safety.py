@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'installer'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'installer', 'installer'))
 import engine
 import installer
 

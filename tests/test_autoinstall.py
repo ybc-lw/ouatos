@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer'), os.path.join(HERE, '..', 'build'), os.path.join(HERE, '..'), HERE]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer'), os.path.join(HERE, '..', 'installer', 'build'), os.path.join(HERE, '..', 'installer'), HERE]
 import autoinstall
 import build_iso
 import diskmgr

@@ -13,7 +13,7 @@ import sys
 import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer'), HERE, os.path.join(HERE, '..', 'build')]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer'), HERE, os.path.join(HERE, '..', 'installer', 'build')]
 import engine
 import fatcheck
 import gptcheck
@@ -60,6 +60,11 @@ def setup_media():
     print('media info: installed_bytes=%d MiB users=%d groups=%d kernel=%s' % (
         info['installed_bytes'] >> 20, len(info['system_users']), len(info['system_groups']), info['kernel']))
     return info
+
+
+def disk_bytes(info):
+    """At least 6 GiB; more when the image is large (installer's rule: unpacked x 1.3 + 256 MiB, plus swap and ESP)."""
+    return max(6 * engine.GiB, info['installed_bytes'] * 13 // 10 + 3 * engine.GiB)
 
 
 def run_install(swap):
@@ -171,6 +176,13 @@ def verify(inst, disk, scanner, disk_dev):
         check(os.path.exists(VER + '/boot/grub/x86_64-efi/normal.mod'), 'grub modules copied')
         check(not os.path.exists(VER + '/tmp/ouatos-early.cfg'), 'temporary files removed')
         check(os.path.exists(VER + '/var/log/ouatos-install.log'), 'install log saved into the new system')
+        # ---- dpkg in the installed system can open its database, and no package is left half-installed
+        if os.path.exists(VER + '/usr/bin/dpkg'):
+            for cmd in (['/usr/bin/dpkg', '--print-architecture'], ['/usr/bin/dpkg', '--audit'],
+                        ['/usr/bin/dpkg-query', '-W', '-f=${Package} ${Version}\\n', 'dpkg']):
+                r = subprocess.run(['chroot', VER] + cmd, capture_output=True, text=True)
+                ok_ = r.returncode == 0 and (cmd[1] != '--audit' or not r.stdout.strip())
+                check(ok_, '%s: %s' % (' '.join(cmd[:2]), 'ok' if ok_ else (r.stdout + r.stderr).strip()[-300:]))
         mid = open(VER + '/etc/machine-id').read()
         check(re.fullmatch(r'[0-9a-f]{32}\n', mid) is not None and set(mid.strip()) != {'0'}, 'machine-id initialised: 32 hex digits (%s...)' % mid[:8])
         MIDS.append(mid)
@@ -225,9 +237,9 @@ def verify(inst, disk, scanner, disk_dev):
 
 if __name__ == '__main__':
     open('/tmp/ouatos-install.log', 'w').close()
-    setup_media()
+    info = setup_media()
     if not os.path.exists(IMG):
-        open(IMG, 'wb').truncate(6 * engine.GiB)
+        open(IMG, 'wb').truncate(disk_bytes(info))
     allok = True
     for swap in (0, 1 * engine.GiB):
         print('\n================ UEFI install, swap=%s ================' % (swap and engine.fmt_size(swap)))

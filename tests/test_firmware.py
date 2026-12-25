@@ -19,7 +19,7 @@ import types
 import unittest
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / 'installer'
 sys.path[:0] = [str(ROOT / 'installer'), str(ROOT / 'build')]
 import engine
 import firmware

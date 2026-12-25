@@ -1,6 +1,7 @@
 @README.md
 @bootstrap/README.md
 @installer/README.md
+@tests/README.md
 
 ## Instructions
 

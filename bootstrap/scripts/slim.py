@@ -11,20 +11,18 @@ from core.config import APT_OPTIONS, ROOTFS
 from core.fsutil import delete_children, remove_path
 from core.log import log
 from core.model import BuildError, Options, Script, Step
-from core.mounts import mounts_under, unmount_all
+from core.mounts import mounts_under
 from core.process import chroot_run
 
 # Per-home cache locations (relative to /root and every /home/<user>).
+# `.cache` directories are not listed: finalize's purge-cache-and-junk removes every one of them.
 HOME_CACHE_DIRS = [
-    ".cache",              # pip, corepack (.cache/node/corepack), pnpm, node-gyp, ...
     ".npm/_cacache",
     ".npm/_logs",
     ".node/corepack",      # legacy corepack home
     ".local/share/pnpm/store",
     ".pnpm-store",
 ]
-# System-wide cache locations outside /var/cache.
-SYSTEM_CACHE_DIRS = ["usr/local/share/.cache"]
 
 # Documentation directories under usr/share whose contents are removed.
 DOC_DIRS = ["usr/share/doc", "usr/share/info", "usr/share/man"]
@@ -82,10 +80,6 @@ def step_purge_old_kernels(opts: Options) -> None:
                 remove_path(entry)
 
 
-def step_unmount(opts: Options) -> None:
-    unmount_all()
-
-
 def step_purge_caches(opts: Options) -> None:
     homes = [ROOTFS / "root"]
     home_root = ROOTFS / "home"
@@ -96,8 +90,6 @@ def step_purge_caches(opts: Options) -> None:
             continue
         for rel in HOME_CACHE_DIRS:
             remove_path(home / rel)
-    for rel in SYSTEM_CACHE_DIRS:
-        remove_path(ROOTFS / rel)
 
 
 def step_purge_bytecode(opts: Options) -> None:
@@ -258,7 +250,6 @@ SCRIPT = Script(
     steps=[
         Step("purge-old-kernels", "purge old kernel packages, keep the newest", step_purge_old_kernels,
              needs_chroot=True),
-        Step("unmount", "unmount everything below rootfs", step_unmount),
         Step("purge-caches", "remove python, pip, npm, pnpm and corepack caches", step_purge_caches),
         Step("purge-tests", "remove tests directories of the pip packages", step_purge_tests),
         Step("purge-bytecode", "remove python bytecode", step_purge_bytecode),

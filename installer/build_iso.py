@@ -254,10 +254,6 @@ def main():
         print('   %-14s %6d bytes  (%d modules embedded)' % (out, len(gfx[out]), len(have)))
     shutil.copy2(os.path.join(rootfs, 'usr/share/grub/unicode.pf2'), os.path.join(iso_dir, 'boot/grub/fonts/unicode.pf2'))
     cfg = grub_cfg(sysname, label, kernel_args=args.kernel_args)
-    with open(os.path.join(ob, 'grub.cfg'), 'w') as f:
-        f.write(cfg)
-    run(['chroot', rootfs, '/usr/bin/grub-script-check', '/tmp/ob/grub.cfg'])
-    print('   grub.cfg passes grub-script-check')
     with open(os.path.join(iso_dir, 'boot/grub/grub.cfg'), 'w') as f:
         f.write(cfg)
 

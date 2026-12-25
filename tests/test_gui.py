@@ -5,7 +5,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer'), HERE]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer'), HERE]
 import engine
 import fbgui
 from shot import save_png
@@ -76,7 +76,7 @@ class FakeInstaller:
 
 def build(w_px, h_px, power):
     scr = fbgui.Screen.virtual(w_px, h_px)
-    fonts = fbgui.FontSet(os.path.join(HERE, '..', 'installer', 'font.bin'))
+    fonts = fbgui.FontSet(os.path.join(HERE, '..', 'installer', 'installer', 'font.bin'))
     scale = max([s for s in fbgui.SCALES if w_px >= 800 * s and h_px >= 560 * s] or [1.0])
     info = engine.load_media_info('/tmp/fakemedia')
     env = engine.Env(media='/tmp/fakemedia', target='/tmp/none')

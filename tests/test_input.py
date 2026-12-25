@@ -1,6 +1,6 @@
 import os, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, '..', 'installer')]
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer')]
 import fbgui
 from fbgui import EvdevInput, _Dev, _EV, Field
 res = []

@@ -1,5 +1,6 @@
 import os, sys, io, hashlib, tempfile
-sys.path.insert(0,'installer'); sys.path.insert(0,'tests')
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, '..', 'installer', 'installer'), HERE]
 import fatfs, fatcheck
 
 def check(info, expect):
@@ -36,6 +37,6 @@ info = fatcheck.read_fat(io.BytesIO(img)); tree = fatcheck.walk(info)
 print("FAT16 image: bits=%d spc=%d clusters=%d files=%s" % (info['bits'], info['spc'], info['clusters'], [k for k,v in tree.items() if v[1] is not None]))
 assert info['bits'] == 16
 # too-small partitions rejected
-try: fatfs.FatFS(io.BytesIO(bytes(10<<20)),0,10<<20,512,fat_bits=32); print("BUG: 10MiB FAT32 accepted")
+try: fatfs.FatFS(io.BytesIO(bytes(10<<20)),0,10<<20,512,fat_bits=32); sys.exit("BUG: 10MiB FAT32 accepted")
 except ValueError as e: print("10 MiB FAT32 correctly rejected:", e)
 print("ALL FAT TESTS PASSED")
