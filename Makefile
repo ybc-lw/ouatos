@@ -4,7 +4,7 @@
 all: build
 
 build:
-	@if [ "$$(id -u)" -eq 0 ]; then \
+	@if [ "$$(id -u)" -ne 0 ]; then \
 		sudo python3 bootstrap/build.py; \
 		if command -v time >/dev/null 2>&1; then \
 			time sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .; \
@@ -23,7 +23,7 @@ build:
 	fi
 
 clean:
-	@if [ "$$(id -u)" -eq 0 ]; then \
+	@if [ "$$(id -u)" -ne 0 ]; then \
 		sudo rm -rf rootfs rootfs.tar.zst *.iso; \
 		sudo find . -type d -name '__pycache__' -exec rm -rf {} +; \
 		sudo find . -type f \( -name '.DS_Store' -o -name '._*' -o -name '*Zone.Identifier' \) -delete; \
@@ -34,7 +34,7 @@ clean:
 	fi
 
 test:
-	@if [ "$$(id -u)" -eq 0 ]; then \
+	@if [ "$$(id -u)" -ne 0 ]; then \
 		sudo python3 tests/run.py rootfs; \
 	else \
 		python3 tests/run.py rootfs; \
