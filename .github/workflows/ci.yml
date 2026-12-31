@@ -75,42 +75,43 @@ jobs:
             apt-get install -y --no-install-recommends python3 mmdebstrap debian-archive-keyring ca-certificates binutils
             python3 bootstrap/build.py
           '
-          sudo du -sh rootfs
+          sudo du -sh build/rootfs
 
       - name: Test the rootfs (imports, torch and llama.cpp inference, node / pnpm, slimming)
-        # Runs on a throw-away overlay: rootfs/ is packaged exactly as the build left it.
+        # Runs on a throw-away overlay: build/rootfs/ is packaged exactly as the build left it.
         run: sudo python3 tests/run.py rootfs
 
-      - name: Package rootfs.tar.zst
+      - name: Package build/rootfs.tar.zst
         # Keep owners, modes and xattrs: the installer fixes none of them.
         run: |
           mounts=$(findmnt -rn -o TARGET || true)
-          if grep -q "^$PWD/rootfs" <<< "$mounts"; then
-            echo "::error::rootfs still has mounts below it"; exit 1
+          if grep -q "^$PWD/build/rootfs" <<< "$mounts"; then
+            echo "::error::build/rootfs still has mounts below it"; exit 1
           fi
-          sudo tar --numeric-owner --xattrs --xattrs-include='*' -C rootfs -cpf - . | zstd -19 -T0 > rootfs.tar.zst
-          ls -lh rootfs.tar.zst
-          sudo rm -rf rootfs
+          # build/ is owned by root (created in the container), so zstd needs sudo to write there.
+          sudo tar --numeric-owner --xattrs --xattrs-include='*' -C build/rootfs -cpf - . | sudo zstd -19 -T0 -o build/rootfs.tar.zst
+          ls -lh build/rootfs.tar.zst
+          sudo rm -rf build/rootfs
           df -h /
 
       - name: Build the installer iso (installer/build_iso.py)
         id: iso
         # Without an output argument the file is named ouatos-<VERSION_ID>-installer-amd64.iso.
         run: |
-          sudo python3 installer/build_iso.py rootfs.tar.zst
-          ls -lh ouatos-*-installer-amd64.iso
+          (cd build && sudo python3 ../installer/build_iso.py rootfs.tar.zst)
+          ls -lh build/ouatos-*-installer-amd64.iso
 
       - name: Test the iso, its live system and the installer engine
         # ISO structure, raw media access, live boot path, installs onto loop disks (with and without the live tree).
         run: |
-          iso=$(ls ouatos-*-installer-amd64.iso)
-          sudo python3 tests/run.py image "$iso" rootfs.tar.zst
+          iso=$(ls build/ouatos-*-installer-amd64.iso)
+          sudo python3 tests/run.py image "$iso" build/rootfs.tar.zst
 
       - name: Free the space the image tests needed
         if: ${{ !cancelled() && steps.iso.outcome == 'success' }}
         # test_vm.py only needs iso/boot/{vmlinuz,initrd.img} of the work directory.
         run: |
-          sudo rm -rf rootfs.tar.zst /tmp/ouatos-build/rootfs /tmp/ouatos-build/live
+          sudo rm -rf build/rootfs.tar.zst /tmp/ouatos-build/rootfs /tmp/ouatos-build/live
           df -h /
 
       - name: Install in QEMU and check the installed system
@@ -121,7 +122,7 @@ jobs:
         # run) and runs node --version and pnpm --version.  The step fails at the end if
         # any check failed; later steps (artifact uploads) run regardless.
         run: |
-          iso=$(ls ouatos-*-installer-amd64.iso)
+          iso=$(ls build/ouatos-*-installer-amd64.iso)
           sudo -E env "PATH=$PATH" python3 tests/run.py vm "$iso" \
             --workdir "$RUNNER_TEMP/vmtest" --guest-checks --max-used-mib 500
 
@@ -130,7 +131,7 @@ jobs:
         # without a single question; the guest checks then also verify that the configuration was applied.
         if: ${{ !cancelled() && steps.iso.outcome == 'success' }}
         run: |
-          iso=$(ls ouatos-*-installer-amd64.iso)
+          iso=$(ls build/ouatos-*-installer-amd64.iso)
           sudo -E env "PATH=$PATH" python3 tests/run.py vm "$iso" \
             --workdir "$RUNNER_TEMP/vmtest-unattended" --unattended --guest-checks --max-used-mib 500
 
@@ -150,11 +151,11 @@ jobs:
           retention-days: 7
 
       - name: Upload the installer iso
-        if: ${{ !cancelled() && hashFiles('ouatos-*-installer-amd64.iso') != '' }}
+        if: ${{ !cancelled() && hashFiles('build/ouatos-*-installer-amd64.iso') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: ouatos-installer-iso
-          path: ouatos-*-installer-amd64.iso
+          path: build/ouatos-*-installer-amd64.iso
           if-no-files-found: error
           compression-level: 0   # the payload inside is already zstd-compressed
           retention-days: 14

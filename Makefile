@@ -1,34 +1,33 @@
-
 .PHONY: all build clean test
 
 all: build
 
 build:
-	@if [ "$$(id -u)" -ne 0 ]; then \
-		sudo python3 bootstrap/build.py; \
+	@set -e; if [ "$$(id -u)" -ne 0 ]; then \
+		sudo python3 -B bootstrap/build.py; \
 		if command -v time >/dev/null 2>&1; then \
-			time sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .; \
+			time sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf build/rootfs.tar.zst -C build/rootfs .; \
 		else \
-			sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .; \
+			sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf build/rootfs.tar.zst -C build/rootfs .; \
 		fi; \
-		sudo python3 installer/build_iso.py rootfs.tar.zst; \
+		(cd build && sudo python3 -B ../installer/build_iso.py rootfs.tar.zst --work iso-work); \
 	else \
-		python3 bootstrap/build.py; \
+		python3 -B bootstrap/build.py; \
 		if command -v time >/dev/null 2>&1; then \
-			time tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .; \
+			time tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf build/rootfs.tar.zst -C build/rootfs .; \
 		else \
-			tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .; \
+			tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf build/rootfs.tar.zst -C build/rootfs .; \
 		fi; \
-		python3 installer/build_iso.py rootfs.tar.zst; \
+		(cd build && python3 -B ../installer/build_iso.py rootfs.tar.zst --work iso-work); \
 	fi
 
 clean:
 	@if [ "$$(id -u)" -ne 0 ]; then \
-		sudo rm -rf rootfs rootfs.tar.zst *.iso; \
+		sudo rm -rf build; \
 		sudo find . -type d -name '__pycache__' -exec rm -rf {} +; \
 		sudo find . -type f \( -name '.DS_Store' -o -name '._*' -o -name '*Zone.Identifier' \) -delete; \
 	else \
-		rm -rf rootfs rootfs.tar.zst *.iso; \
+		rm -rf build; \
 		find . -type d -name '__pycache__' -exec rm -rf {} +; \
 		find . -type f \( -name '.DS_Store' -o -name '._*' -o -name '*Zone.Identifier' \) -delete; \
 	fi

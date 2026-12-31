@@ -168,7 +168,8 @@ def parse_args(argv):
 
 def main():
     args = parse_args(sys.argv[1:])
-    work, tarball, out_iso = args.work, args.rootfs, args.output
+    # absolute: apt resolves relative Dir::* options against /, not the current directory
+    work, tarball, out_iso = os.path.abspath(args.work), args.rootfs, args.output
     t0 = time.time()
     rootfs, live, iso_dir, fw_dir = [os.path.join(work, d) for d in ('rootfs', 'live', 'iso', 'firmware-iso')]
     os.makedirs(work, exist_ok=True)

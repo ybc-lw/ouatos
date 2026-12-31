@@ -9,7 +9,8 @@ PROJECT_ROOT = BUILD_DIR.parent
 ASSETS = PROJECT_ROOT / "assets"
 RESOURCES = ASSETS / "resources"      # torch*.whl, llama test model (tests/test_rootfs.py)
 OVERLAY = ASSETS / "overlay"          # filesystem overlays: etc/, usr/
-ROOTFS = PROJECT_ROOT / "rootfs"      # generated output
+OUTPUT_DIR = PROJECT_ROOT / "build"
+ROOTFS = OUTPUT_DIR / "rootfs"      # generated output
 
 # The apt package list lives inside builder/ and is meant to be edited.
 LISTS_DIR = BUILD_DIR / "lists"
@@ -25,8 +26,8 @@ PIP_PACKAGES = [
     "transformers",
 ]
 
-# Progress lives inside the __pycache__ folder in the project root.
-STATE_DIR = PROJECT_ROOT / "__pycache__"
+# Progress is kept alongside the generated files.
+STATE_DIR = OUTPUT_DIR
 STATE_FILE = STATE_DIR / "build-progress.json"
 
 SUITE = "trixie"  # Debian 13

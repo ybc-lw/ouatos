@@ -64,7 +64,7 @@ you name scripts or steps, only theirs are checked.
   itself does not need it).
 
 ## Progress
-After every finished step the build writes `__pycache__/build-progress.json` in the project root. The recorded steps always
+After every finished step the build writes `build/build-progress.json` in the project root. The recorded steps always
 form a prefix of the step list, so a plain run continues at the first step that is not recorded. If the saved options
 differ from the current ones, a plain run asks for `--reset` instead of mixing two bases. Step names are stable ids: renaming one
 makes it and every later step run again.
@@ -93,11 +93,11 @@ sudo python3 ../tests/run.py rootfs
 ```
 
 ## Packaging
-The build leaves `rootfs/` as a directory. The installer ISO's README asks for the image as `rootfs.tar.zst`, made so that
+The build leaves `build/rootfs/` as a directory. The installer ISO's README asks for the image as `rootfs.tar.zst`, made so that
 owners, modes and xattrs survive:
 
 ```bash
-sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf rootfs.tar.zst -C rootfs .
+sudo tar -I 'zstd -19 -T0' --numeric-owner --xattrs --xattrs-include='*' -cf build/rootfs.tar.zst -C build/rootfs .
 ```
 
 ## Known limits
