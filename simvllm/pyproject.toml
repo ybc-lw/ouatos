@@ -1,0 +1,17 @@
+[build-system]
+requires = []
+build-backend = "build_wheel"
+backend-path = ["."]
+
+[project]
+name = "simvllm"
+version = "1.4.0"
+description = "Lightweight CPU-oriented inference engine following the vLLM usage pattern"
+requires-python = ">=3.10"
+license = "MIT"
+readme = "README.md"
+dependencies = ["accelerate", "bitsandbytes"]
+
+[project.scripts]
+vllm = "simvllm.cli:main"
+simvllm = "simvllm.cli:main"

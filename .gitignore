@@ -12,7 +12,7 @@ node_modules/
 *.log
 *.crdownload
 todo*
-/rootfs/
+/build/
 /*.tar.xz
 /*.txz
 /*.tar.zst
@@ -20,5 +20,4 @@ todo*
 /*.tar
 /*.tar.gz
 /*.tgz
-*.iso
 /NUL/

@@ -2,6 +2,7 @@
 @bootstrap/README.md
 @installer/README.md
 @tests/README.md
+@simvllm/README.md
 
 ## Instructions
 

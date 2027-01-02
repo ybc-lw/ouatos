@@ -215,10 +215,10 @@ def main():
         print('   %d packages, %.1f MiB' % (len(bundle), sum(e['size'] for e in bundle) / 2**20))
 
     step('Rendering the installer font atlas')
-    gen_font.main(os.path.join(HERE, 'installer', 'font.bin'))
+    gen_font.main()
 
     step('Building the live installer environment')
-    mklive.build_live(rootfs, live, kver, os.path.join(HERE, 'installer'))
+    mklive.build_live(rootfs, live, kver, os.path.join(HERE, 'installer'), gen_font.DEFAULT_OUTPUT)
     if os.path.islink(iso_dir):
         os.unlink(iso_dir)
     elif os.path.exists(iso_dir):

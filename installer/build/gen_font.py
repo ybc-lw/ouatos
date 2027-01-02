@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-renders anti-aliased glyph bitmaps so the live installer needs no font rasteriser.
 
-Output: installer/font.bin  (zlib-compressed: JSON header + concatenated 8-bit alpha bitmaps)
+Output: build/font.bin  (zlib-compressed: JSON header + concatenated 8-bit alpha bitmaps)
 Fonts: DejaVu Sans / Sans Bold / Sans Mono (free licence, see LICENSE-DejaVu.txt)
 """
 import json
@@ -44,7 +44,11 @@ def find_font(name):
     raise SystemExit('font %s not found in %s; %s' % (name, ', '.join(FONT_DIRS), INSTALL_HINT))
 
 
-def main(out):
+DEFAULT_OUTPUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'build', 'font.bin'))
+
+
+def main(out=DEFAULT_OUTPUT):
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     wanted = sorted({(kind, round(base * s)) for kind, base in NAMED.values() for s in SCALES})
     header, blob = {}, bytearray()
     paths = {kind: find_font(FILES[kind]) for kind in sorted({k for k, _ in wanted})}
@@ -74,4 +78,4 @@ def main(out):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'installer', 'font.bin'))
+    main(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_OUTPUT)

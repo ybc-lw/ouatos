@@ -66,7 +66,8 @@ class SafetyTests(unittest.TestCase):
             dict(os_release={}, system_users=['root'], system_groups=['audio']))
         # Reject zero, negative, too-large and nonnumeric selections before choosing disk 1.
         frontend.ask = Mock(side_effect=['0', '-1', '3', 'bad', '1', 'host', 'audio', 'alice', '', 'n', 'YES'])
-        with patch.object(installer, 'list_disks', return_value=disks), \
+        with patch.object(engine, 'load_table', return_value=(None, 'mock disk')), \
+             patch.object(installer, 'list_disks', return_value=disks), \
              patch('getpass.getpass', return_value='secret'), \
              patch.object(engine, 'Installer') as job, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(frontend.run(), 0)
