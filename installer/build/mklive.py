@@ -46,7 +46,7 @@ HOST_TOOLS = [
 ]
 HOST_DIRS = ('/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin')
 INSTALLER_FILES = ('engine.py', 'diskmgr.py', 'partui.py', 'fatfs.py', 'fbgui.py', 'fontspec.py', 'installer.py', 'media.py',
-                   'policy.py', 'autoinstall.py', 'fatread.py', 'font.bin')
+                   'policy.py', 'autoinstall.py', 'fatread.py')
 
 
 def log(*a):
@@ -480,7 +480,7 @@ def bundle_host_tool(live, name, hostpath, wrapper=None, env=''):
     os.chmod(path, 0o755)
 
 
-def build_live(rootfs, live, kver, installer_dir, hostmke2fs='/usr/sbin/mke2fs'):
+def build_live(rootfs, live, kver, installer_dir, font_path, hostmke2fs='/usr/sbin/mke2fs'):
     if os.path.exists(live):
         shutil.rmtree(live)
     os.makedirs(live)
@@ -586,6 +586,7 @@ def build_live(rootfs, live, kver, installer_dir, hostmke2fs='/usr/sbin/mke2fs')
     log('installer')
     idst = os.path.join(live, 'opt/ouatos-installer')
     os.makedirs(idst)
+    shutil.copy2(font_path, os.path.join(idst, 'font.bin'))
     for f in INSTALLER_FILES:
         shutil.copy2(os.path.join(installer_dir, f), idst)
     log('pre-compiling Python bytecode')

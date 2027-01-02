@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 # unit: needs no built artifact.  UNITTEST files hold unittest cases, SCRIPTS are plain programs.
 UNITTEST = ['test_audit', 'test_autoinstall', 'test_boot_config', 'test_bootstrap', 'test_bundle', 'test_diskmgr',
             'test_firmware', 'test_integrity', 'test_iso_name', 'test_live_fixture', 'test_partition_gui',
-            'test_safety', 'test_text_confirmation']
+            'test_safety', 'test_simvllm', 'test_text_confirmation']
 SCRIPTS = ['test_cursor.py', 'test_fat.py', 'test_gui.py', 'test_input.py', 'test_policy.py']
 ROOTFS = ['test_rootfs.py']
 IMAGE = ['test_iso.py', 'test_media.py', 'test_boot_path.sh', 'test_live.py', 'test_engine.py']
@@ -60,6 +60,7 @@ def main():
     if args.group == 'unit':
         if rest:
             ap.error('unit takes no further arguments')
+        subprocess.run(py + [str(HERE.parent / 'installer/build/gen_font.py')], check=True)
         return run_all([(n, py + ['-m', 'unittest', '-v', n]) for n in UNITTEST]
                        + [(n, py + [n]) for n in SCRIPTS])
     if args.group == 'rootfs':

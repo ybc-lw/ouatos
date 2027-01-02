@@ -26,7 +26,7 @@ import core.process  # noqa: E402
 from core.config import PIP_PACKAGES, RESOURCES, ROOTFS  # noqa: E402
 
 # includes the wheel-installed packages
-PIP_IMPORT_PACKAGES = [*PIP_PACKAGES, "torch", "bitsandbytes"]
+PIP_IMPORT_PACKAGES = [*PIP_PACKAGES, "torch", "bitsandbytes", "simvllm"]
 LLAMA_TEST_MODEL = "ouatlm-Q4_K_M.gguf"
 ROOT_DIR, RESOURCE_DIR = ROOTFS, RESOURCES
 
@@ -238,6 +238,46 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(model.is_file(), f'missing {model}')
         shutil.copyfile(model, self.merged / 'tmp' / LLAMA_TEST_MODEL)
         self.chroot('python3', '-c', LLAMA_CHECK, f'/tmp/{LLAMA_TEST_MODEL}')
+
+    def test_simvllm_transformers(self):
+        self.chroot('python3', '-c', r"""
+import tempfile
+from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
+from tokenizers import Tokenizer
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import Whitespace
+from vllm import LLM, SamplingParams
+
+with tempfile.TemporaryDirectory() as directory:
+    tokens = Tokenizer(WordLevel({'[UNK]': 0, '[EOS]': 1, '[PAD]': 2, 'hello': 3}, unk_token='[UNK]'))
+    tokens.pre_tokenizer = Whitespace()
+    PreTrainedTokenizerFast(tokenizer_object=tokens, unk_token='[UNK]', eos_token='[EOS]',
+                             pad_token='[PAD]').save_pretrained(directory)
+    model = GPT2LMHeadModel(GPT2Config(vocab_size=4, n_positions=32, n_embd=16, n_layer=1,
+                                       n_head=2, bos_token_id=1, eos_token_id=1, pad_token_id=2))
+    model.save_pretrained(directory)
+    llm = LLM(directory, dtype='float32', max_model_len=32, n_threads=1)
+    weight = llm.backend.model.transformer.h[0].attn.c_attn.weight
+    assert weight.equal(model.transformer.h[0].attn.c_attn.weight)
+    result = llm.generate('hello', SamplingParams(temperature=0, max_tokens=3, ignore_eos=True))[0]
+    assert len(result.outputs[0].token_ids) == 3, result
+    print('simvllm Transformers inference ok')
+""")
+
+    def test_simvllm_gguf(self):
+        model = RESOURCE_DIR / LLAMA_TEST_MODEL
+        self.assertTrue(model.is_file(), f'missing {model}')
+        shutil.copyfile(model, self.merged / 'tmp' / LLAMA_TEST_MODEL)
+        self.assertIn('ouatos GNU/systemd/Linux 1.4.0', self.chroot('vllm', '--version'))
+        self.chroot('python3', '-c', r"""
+import sys
+from vllm import LLM, SamplingParams
+llm = LLM(sys.argv[1], max_model_len=32, n_threads=1)
+output = llm.generate('once upon a', SamplingParams(temperature=0, max_tokens=4))[0].outputs[0]
+assert output.token_ids, output
+assert output.finish_reason in ('length', 'stop'), output
+print(output.text)
+""", f'/tmp/{LLAMA_TEST_MODEL}')
 
     def test_node_and_pnpm_versions(self):
         for name, pattern in (('node', r'^v\d+\.\d+\.\d+'), ('pnpm', r'^\d+\.\d+\.\d+')):

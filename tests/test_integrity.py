@@ -98,7 +98,7 @@ class IntegrityTests(unittest.TestCase):
             with self.assertRaises(OSError): mklive._resolve(str(root), 'loop/item')
 
     def test_click_in_scrolled_field(self):
-        fonts = fbgui.FontSet(str(HERE.parent/'installer/installer/font.bin'))
+        fonts = fbgui.FontSet(str(HERE.parent/'build/font.bin'))
         ui = fbgui.UI(fbgui.Screen.virtual(300, 100), fonts, 1.0)
         field = fbgui.Field('abcdefghijklmnopqrstuvwxyz' * 3)
         field.cur = len(field.text)

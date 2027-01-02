@@ -1,6 +1,6 @@
 # ouatos
 
-ouatos is a lightweight Linux distribution, designed to minimize system resource usage and leave more resources available for running language models.
+ouatos is a lightweight Linux distribution designed to minimize the resource requirements of machine learning workloads. It comes with pre-installed machine learning software and requires less disk space.
 
 [![License](https://img.shields.io/github/license/ybc-lw/ouatos)](LICENSE)
 [![Releases](https://img.shields.io/github/v/release/ybc-lw/ouatos)](https://github.com/ybc-lw/ouatos/releases)
@@ -27,8 +27,13 @@ The current system image includes the following software and components:
   - Safetensors
   - Transformers
   - Tokenizers
+  - A vLLM-compatible inference engine
 
 These builds may exclude GPU-specific libraries, such as CUDA and ROCm components.
+
+### the vLLM-compatible inference engine
+
+An inference engine I developed; it follows the same usage pattern as vLLM, requires significantly less disk space, and similarly provides an OpenAI-compatible API.
 
 ## Build
 
@@ -111,7 +116,7 @@ old MBR table needs `delete all`). A line that does not fit is reported with its
 
 ## Overhead
 
-When idle, the operating system may use approximately **190 MiB of RAM** and **1.3 GiB of disk space**, although actual memory usage can vary depending on the hardware configuration and other system-specific factors.
+When idle, the operating system may use approximately **190 MiB of RAM** and **1.4 GiB of disk space**, although actual memory usage can vary depending on the hardware configuration and other system-specific factors.
 
 ## Images
 

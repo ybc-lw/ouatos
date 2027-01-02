@@ -1,0 +1,270 @@
+name: build PyTorch CPU wheel
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: Maximum concurrent compiler processes
+        type: number
+        default: 3
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      PYTORCH_COMMIT: 27e20e8715c941909a0fabc8d9efb408936a04b1
+      MAX_JOBS: ${{ inputs.jobs }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
+
+      - name: Check out pinned PyTorch sources
+        uses: actions/checkout@v4
+        with:
+          # In the PyTorch repository this checks out that repository itself.
+          # Also allow this workflow to run from the ouatos repository.
+          repository: ${{ github.repository == 'ybc-lw/ouatos' && 'ybc-lw/pytorch' || github.repository }}
+          ref: ${{ env.PYTORCH_COMMIT }}
+          path: pytorch
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build and slim the wheel on Debian 13
+        shell: bash
+        run: |
+          set -euxo pipefail
+          [[ "$MAX_JOBS" =~ ^[1-9][0-9]*$ ]]
+          mkdir -p "$GITHUB_WORKSPACE/wheelhouse"
+          git -C pytorch rev-parse HEAD | grep -Fx "$PYTORCH_COMMIT"
+
+          docker run --rm -i \
+            -v "$GITHUB_WORKSPACE/pytorch:/src" \
+            -v "$GITHUB_WORKSPACE/wheelhouse:/wheelhouse" \
+            -e MAX_JOBS -e PYTORCH_COMMIT \
+            -w /src debian:trixie bash -s <<'BUILD'
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential git ca-certificates cmake ninja-build pkg-config binutils \
+            python3 python3-dev python3-venv libopenblas-pthread-dev
+
+          git config --global --add safe.directory /src
+          test "$(git rev-parse HEAD)" = "$PYTORCH_COMMIT"
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version'
+          python3 -m venv /tmp/build-venv
+          source /tmp/build-venv/bin/activate
+          python -m pip install --upgrade pip
+          # This commit uses scikit-build-core, not the old setup.py wheel builder.
+          python -m pip install -r requirements-build.txt wheel
+
+          export PYTORCH_BUILD_VERSION="$(cat version.txt)+cpu"
+          export PYTORCH_BUILD_NUMBER=1
+          export PYTORCH_EXTRA_INSTALL_REQUIREMENTS=""
+          export CMAKE_GENERATOR=Ninja
+          export CMAKE_BUILD_PARALLEL_LEVEL="$MAX_JOBS"
+          export CC=gcc CXX=g++
+          export CMAKE_BUILD_TYPE=Release
+          # O2 generally reduces code size compared with O3 without going down
+          # to the much slower size-first optimization levels (-Os/-Oz).
+          export CMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -g0"
+          export CMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -g0"
+          export USE_NATIVE_ARCH=0
+
+          # No accelerator runtimes or GPU-only kernels.
+          export USE_CUDA=0 USE_ROCM=0 USE_XPU=0 USE_MPS=0 USE_MTIA=0
+          export USE_CUDNN=0 USE_NCCL=0 USE_XCCL=0 USE_MAGMA=0
+          export USE_FLASH_ATTENTION=0 USE_MEM_EFF_ATTENTION=0 USE_MSLK=0
+
+          # Keep the CPU operators, autograd, Python API, and optimized math
+          # backends; dynamically link the same OpenBLAS already in ouatos.
+          export BUILD_PYTHON=1 BUILD_SHARED_LIBS=1
+          export BLAS=OpenBLAS USE_MKLDNN=1 USE_OPENMP=1 USE_NUMPY=1
+          export MKLDNN_CPU_RUNTIME=OMP
+          export USE_FBGEMM=1 USE_PYTORCH_QNNPACK=1
+          # This commit defaults XNNPACK to off; oneDNN/FBGEMM remain enabled.
+          export USE_XNNPACK=0
+
+          # Preserve CPU DDP and RPC; no extra MPI/NUMA libraries required.
+          export USE_DISTRIBUTED=1 USE_GLOO=1 USE_TENSORPIPE=1 USE_MPI=0
+          export USE_NUMA=0 USE_KINETO=1 USE_ITT=0
+
+          # Do not build developer-only executables or test binaries.
+          export BUILD_TEST=0 BUILD_BINARY=0 INSTALL_TEST=0
+          export BUILD_AOT_INDUCTOR_TEST=0 BUILD_STATIC_RUNTIME_BENCHMARK=0
+          export BUILD_LIBTORCH_CPU_WITH_DEBUG=0
+
+          mkdir -p /tmp/raw-wheel /tmp/unpacked
+          python -m pip wheel --no-deps --no-build-isolation -v \
+            --wheel-dir /tmp/raw-wheel .
+          ls -lh /tmp/raw-wheel/*.whl
+
+          # Strip local/debug symbols, not exported dynamic symbols. Repack
+          # with wheel so RECORD hashes and file sizes are regenerated.
+          python -m wheel unpack /tmp/raw-wheel/torch-*.whl --dest /tmp/unpacked
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          root, = Path("/tmp/unpacked").iterdir()
+          for path in root.rglob("*"):
+              if path.is_file() and not path.is_symlink():
+                  with path.open("rb") as file:
+                      header = file.read(20)
+                  # Strip executables and shared objects, not relocatable objects.
+                  if header[:4] == b"\x7fELF" and len(header) == 20:
+                      byteorder = "little" if header[5] == 1 else "big"
+                      if int.from_bytes(header[16:18], byteorder) in (2, 3):
+                          subprocess.run(["strip", "--strip-unneeded", str(path)], check=True)
+          PY
+          python -m wheel pack /tmp/unpacked/torch-* --dest-dir /wheelhouse
+
+          ls -lh /wheelhouse/*.whl
+          sha256sum /wheelhouse/*.whl
+          python - <<'SIZE'
+          from pathlib import Path
+          wheel, = Path("/wheelhouse").glob("torch-*.whl")
+          mib = wheel.stat().st_size / 1024**2
+          print(f"Compressed wheel size: {mib:.2f} MiB")
+          if mib > 100:
+              print("::warning::CPU wheel exceeds 100 MiB; inspect the size before replacing the ouatos wheel.")
+          SIZE
+          BUILD
+
+      - name: Verify the wheel in a clean Debian 13 runtime
+        shell: bash
+        run: |
+          set -euxo pipefail
+          docker run --rm -i \
+            -v "$GITHUB_WORKSPACE/wheelhouse:/wheelhouse:ro" \
+            -e PYTORCH_COMMIT \
+            debian:trixie bash -s <<'TEST'
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          # No build tools, GPU libraries, or OpenBLAS development package.
+          apt-get install -y --no-install-recommends \
+            python3 python3-venv ca-certificates libopenblas0-pthread \
+            libgomp1 libstdc++6 libgcc-s1 libatomic1 libgfortran5
+
+          python3 -m venv /tmp/test-venv
+          source /tmp/test-venv/bin/activate
+          python -m pip install /wheelhouse/torch-*.whl numpy
+          python -m pip check
+
+          python - <<'PY'
+          import importlib.metadata as metadata
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          import numpy as np
+          import torch
+          from torch import nn
+          from torch.nn.functional import scaled_dot_product_attention
+
+          print(torch.__version__)
+          print(torch.__config__.show())
+          assert torch.version.git_version == os.environ["PYTORCH_COMMIT"]
+          assert torch.version.cuda is None and torch.version.hip is None
+          assert torch.version.xpu is None
+          assert not torch.cuda.is_available()
+          assert torch.backends.mkldnn.is_available()
+          assert torch.backends.openmp.is_available()
+          assert "fbgemm" in torch.backends.quantized.supported_engines
+          assert "qnnpack" in torch.backends.quantized.supported_engines
+
+          for requirement in metadata.requires("torch") or []:
+              assert not requirement.lower().startswith(
+                  ("nvidia-", "cuda", "triton", "pytorch-triton", "rocm", "intel-")
+              ), requirement
+
+          torch.set_num_threads(2)
+          torch.manual_seed(42)
+          model = nn.Sequential(nn.Linear(16, 32), nn.GELU(), nn.Linear(32, 8))
+          optimizer = torch.optim.AdamW(model.parameters(), lr=0.01)
+          x = torch.from_numpy(np.ones((4, 16), dtype=np.float32))
+          before = model[0].weight.detach().clone()
+          for _ in range(3):
+              optimizer.zero_grad()
+              loss = model(x).square().mean()
+              loss.backward()
+              optimizer.step()
+          assert not torch.equal(before, model[0].weight)
+          assert torch.isfinite(loss)
+
+          # BF16 forward/backward and CPU scaled dot-product attention.
+          optimizer.zero_grad()
+          with torch.autocast("cpu", dtype=torch.bfloat16):
+              logits = model(x)
+          assert logits.dtype == torch.bfloat16
+          logits.float().square().mean().backward()
+          q = torch.randn(2, 4, 8, 16, requires_grad=True)
+          attention = scaled_dot_product_attention(q, q, q)
+          attention.square().mean().backward()
+          assert q.grad is not None and torch.isfinite(q.grad).all()
+
+          model.eval()
+          with tempfile.TemporaryDirectory() as tmp:
+              checkpoint = Path(tmp) / "model.pt"
+              torch.save(model.state_dict(), checkpoint)
+              restored = nn.Sequential(nn.Linear(16, 32), nn.GELU(), nn.Linear(32, 8))
+              restored.load_state_dict(torch.load(checkpoint, weights_only=True))
+              restored.eval()
+              with torch.inference_mode():
+                  torch.testing.assert_close(model(x), restored(x))
+
+              # Gloo-based CPU distributed training (single-process smoke test).
+              assert torch.distributed.is_gloo_available()
+              torch.distributed.init_process_group(
+                  "gloo", init_method=(Path(tmp) / "store").as_uri(),
+                  rank=0, world_size=1,
+              )
+              try:
+                  ddp = nn.parallel.DistributedDataParallel(model)
+                  ddp(x).sum().backward()
+              finally:
+                  torch.distributed.destroy_process_group()
+
+          # Check every shipped shared library can resolve its dependencies
+          # using only the clean runtime and the wheel's own libraries.
+          package = Path(torch.__file__).resolve().parent
+          env = dict(os.environ, LD_LIBRARY_PATH=str(package / "lib"))
+          for lib in package.rglob("*.so*"):
+              if not lib.is_file():
+                  continue
+              with lib.open("rb") as file:
+                  if file.read(4) != b"\x7fELF":
+                      continue
+              assert not any(
+                  word in lib.name.lower()
+                  for word in ("libtorch_cuda", "libtorch_hip", "libtorch_xpu", "libc10_cuda")
+              ), lib
+              result = subprocess.run(["ldd", str(lib)], env=env, text=True, capture_output=True)
+              assert result.returncode == 0 and "not found" not in result.stdout, (
+                  str(lib), result.stdout, result.stderr
+              )
+          print("CPU training, inference, BF16, SDPA and Gloo smoke tests passed.")
+          PY
+
+          du -sh "$VIRTUAL_ENV"/lib/python3.13/site-packages/torch
+          TEST
+
+      - name: Upload the tested CPU wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: torch-cpu-cp313-linux-x86_64
+          path: wheelhouse/torch-*.whl
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+

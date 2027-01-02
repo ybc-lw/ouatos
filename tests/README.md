@@ -18,6 +18,7 @@ Root (without it some tests are skipped or fail), Python 3 with Pillow, DejaVu f
 ## unit
 | File | What it covers |
 |---|---|
+| `test_simvllm.py` | pure Python wheel, version, Python API and HTTP/SSE contracts |
 | `test_bootstrap.py` | rootfs builder: step table, resume bookkeeping, package list, deletes that must not leave rootfs, finalize, kernel pruning |
 | `test_audit.py` | disk safety, media failures, build metadata |
 | `test_integrity.py` | multi-stream archives, failure cleanup |

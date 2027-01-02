@@ -44,7 +44,7 @@ class Base(unittest.TestCase):
 
     def setUp(self):
         self.scr = fbgui.Screen.virtual(self.W, self.H)
-        fonts = fbgui.FontSet(os.path.join(HERE, '..', 'installer', 'installer', 'font.bin'))
+        fonts = fbgui.FontSet(os.path.join(HERE, '..', 'build', 'font.bin'))
         scale = max([s for s in fbgui.SCALES if self.W >= 800 * s and self.H >= 560 * s] or [1.0])
         info = engine.load_media_info('/tmp/fakemedia')
         info['installed_bytes'] = 300 * MiB

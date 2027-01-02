@@ -184,10 +184,10 @@ class ResolutionTests(unittest.TestCase):
             if not host:
                 continue
             interp, needed = mklive.elf_info(host)
-            dyn = subprocess.run(['readelf', '-d', host], capture_output=True, text=True).stdout
+            dyn = subprocess.run(['readelf', '-d', host], env=dict(os.environ, LC_ALL='C'), capture_output=True, text=True).stdout
             want = re.findall(r'\(NEEDED\)\s+Shared library: \[([^\]]+)\]', dyn)
             self.assertEqual(sorted(needed), sorted(want), tool)
-            hdr = subprocess.run(['readelf', '-l', host], capture_output=True, text=True).stdout
+            hdr = subprocess.run(['readelf', '-l', host], env=dict(os.environ, LC_ALL='C'), capture_output=True, text=True).stdout
             m = re.search(r'Requesting program interpreter: ([^\]]+)\]', hdr)
             self.assertEqual(interp, m.group(1) if m else None, tool)
 

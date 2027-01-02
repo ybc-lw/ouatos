@@ -30,7 +30,7 @@ that is `slim` and `finalize`), which is what you want after anything that ran i
   * `copy-usr` – `assets/overlay/usr` into `rootfs/usr`.
   * `git-lfs-install` – `git lfs install --system` in the chroot.
 * **`python`**
-  * `install-wheels` – every `assets/resources/*.whl` (torch, bitsandbytes, ...), installed with pip (`--break-system-packages`).
+  * `install-wheels` – builds the pure Python simvllm wheel from source, then installs every `assets/resources/*.whl` (torch, bitsandbytes, simvllm, ...) with pip (`--break-system-packages`).
   * `install-ml-packages` – installs the packages in `PIP_PACKAGES` (`bootstrap/core/config.py`) from PyPI with pip. An empty
     list skips the step.
 * **`slim`** – purges kernel packages older than the newest; removes pip/npm/pnpm/corepack caches (`.cache` directories are left to `finalize`), every `tests`

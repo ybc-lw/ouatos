@@ -21,7 +21,8 @@ class TextConfirmationTests(unittest.TestCase):
 
     def run_with(self, answers, scan):
         self.frontend.ask = Mock(side_effect=answers)
-        with patch.object(installer, 'list_disks', scan), \
+        with patch.object(engine, 'load_table', return_value=(None, 'mock disk')), \
+             patch.object(installer, 'list_disks', scan), \
              patch.object(engine, 'Installer') as job, \
              patch('getpass.getpass', return_value='secret'), \
              contextlib.redirect_stdout(io.StringIO()):
@@ -54,7 +55,8 @@ class TextConfirmationTests(unittest.TestCase):
 
     def test_firmware_question_defaults_to_installing_firmware(self):
         # uses the real ask(): an empty answer must fall back to the default "n"
-        with patch.object(installer, 'list_disks', Mock(return_value=self.disks)), \
+        with patch.object(engine, 'load_table', return_value=(None, 'mock disk')), \
+             patch.object(installer, 'list_disks', Mock(return_value=self.disks)), \
              patch.object(engine, 'Installer') as job, \
              patch('builtins.input', side_effect=['1', 'host', 'alice', '', '', 'YES']), \
              patch('getpass.getpass', return_value='secret'), \
